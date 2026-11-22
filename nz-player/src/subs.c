@@ -32,6 +32,7 @@ static void *(*a_ren_init)(void *); static void (*a_ren_done)(void *);
 static void (*a_set_frame)(void *, int, int);
 static void (*a_set_fonts)(void *, const char *, const char *, int, const char *, int);
 static void (*a_set_scale)(void *, double);
+static void (*a_set_hinting)(void *, int);   /* optional */
 static void *(*a_new_track)(void *); static void (*a_free_track)(void *);
 static void (*a_codec_private)(void *, char *, int);
 static void (*a_chunk)(void *, char *, int, long long, long long);
@@ -84,6 +85,8 @@ int sub_text_ok(void)
 				if ((S.ren = a_ren_init(S.lib))) {
 					a_set_frame(S.ren, SCR_W, SCR_H);
 					a_set_fonts(S.ren, font, "sans-serif", 0, NULL, 0);   /* 0: this one font for everything */
+					*(void **)&a_set_hinting = dlsym(h, "ass_set_hinting");
+					if (a_set_hinting) a_set_hinting(S.ren, 1);   /* light hinting: small letters come out crisper */
 					S.ass_ok = 1;
 				}
 			}
@@ -125,7 +128,7 @@ int sub_start(const AVCodecParameters *par, int tb_num, int tb_den)
 {
 	AVRational tb = { tb_num, tb_den };
 	const AVCodec *c = avcodec_find_decoder(par->codec_id); const AVCodecDescriptor *d = avcodec_descriptor_get(par->codec_id);
-	static const double scale[] = { 1.5, 1.9, 2.4 };
+	static const int px[] = { 14, 18, 23 };  /* letter size on the 170-line screen: small, normal, large */
 	int text = d && (d->props & AV_CODEC_PROP_TEXT_SUB);
 	if (!c || !d || (text && !sub_text_ok())) return -1;
 	pthread_mutex_lock(&S.mx);
@@ -136,10 +139,38 @@ int sub_start(const AVCodecParameters *par, int tb_num, int tb_den)
 	S.text = text;
 	if (text) {
 		if (!(S.track = a_new_track(S.lib))) goto bad;
-		/* the styles: the file's own for ASS, FFmpeg's plain default for the others (a small
-		 * font on a 384x288 page, hence the enlargement) */
-		if (S.ctx->subtitle_header) a_codec_private(S.track, (char *)S.ctx->subtitle_header, S.ctx->subtitle_header_size);
-		a_set_scale(S.ren, scale[cfg.sub_size < 0 || cfg.sub_size > 2 ? 1 : cfg.sub_size]);
+		int size = px[cfg.sub_size < 0 || cfg.sub_size > 2 ? 1 : cfg.sub_size];
+		if (par->codec_id == AV_CODEC_ID_ASS || par->codec_id == AV_CODEC_ID_SSA) {
+			/* ASS brings its own styles, made for a page of its own size (PlayResY lines) and
+			 * usually for a large screen.  They are kept; the letters are scaled so that the
+			 * file's main style comes out at the chosen size, whatever page the author used. */
+			const char *hd = (const char *)S.ctx->subtitle_header, *q; double resy = 288, fs = 0;
+			if (hd) {
+				a_codec_private(S.track, (char *)S.ctx->subtitle_header, S.ctx->subtitle_header_size);
+				if ((q = strstr(hd, "PlayResY:"))) resy = atof(q + 9);
+				for (q = hd; (q = strstr(q, "Style:")); q += 6) {       /* "Style: Name,Fontname,Fontsize,..." */
+					const char *nm = q + 6, *c1, *c2; int def;
+					while (*nm == ' ') nm++;
+					def = !strncmp(nm, "Default,", 8) || !strncmp(nm, "*Default,", 9);
+					if ((c1 = strchr(nm, ',')) && (c2 = strchr(c1 + 1, ',')) && (fs == 0 || def)) fs = atof(c2 + 1);
+					if (def) break;
+				}
+			}
+			if (resy < 16) resy = 288;
+			if (fs < 1) fs = resy / 18;
+			{ double k = size / (fs * SCR_H / resy); a_set_scale(S.ren, k < 0.25 ? 0.25 : k > 6 ? 6 : k); }
+		} else {
+			/* Plain text formats: a style of our own on a page the size of the screen, so that
+			 * sizes are screen pixels: white letters, a black outline of 1.4 pixels, no shadow. */
+			char hd[1024];
+			int n = snprintf(hd, sizeof(hd), "[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n"
+				"Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+				"Style: Default,DejaVu Sans,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1.4,0,2,6,6,5,1\n\n"
+				"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n", SCR_W, SCR_H, size);
+			if (n < 0 || n >= (int)sizeof(hd)) goto bad;
+			a_codec_private(S.track, hd, n);
+			a_set_scale(S.ren, 1.0);
+		}
 	}
 	pthread_mutex_unlock(&S.mx);
 	return 0;
