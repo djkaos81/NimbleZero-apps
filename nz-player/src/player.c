@@ -352,6 +352,8 @@ static void video_sw(AVCodecContext *ctx)
 	struct SwsContext *sws = NULL; int sw = 0, sh = 0, sfmt = -1, sdw = 0, sdh = 0, sflags = -1, scs = -1, srange = -1;
 	uint8_t *tmp = NULL; size_t tmp_len = 0;
 	int serial = -1; double last_pts = NAN, frame_dur, last_conv = 0;
+	int resync = 0, n_skipped = 0, calm = 0, calm_need = 4, base = P.vh > 360 ? 2 : 0; double last_resync = 0, last_down = -1e9, cl = NAN;
+	int slow_ms = getenv("NZP_SLOW_SW_MS") ? atoi(getenv("NZP_SLOW_SW_MS")) : 0;
 	AVRational fps = av_guess_frame_rate(P.ic, P.ic->streams[P.v_idx], NULL);
 	frame_dur = fps.num > 0 && fps.den > 0 ? av_q2d(av_inv_q(fps)) : 0.04;
 	for (;;) {
@@ -360,29 +362,57 @@ static void video_sw(AVCodecContext *ctx)
 		while (!P.abort && !P.vq.n) { if (P.a_idx < 0 && !P.v_done) underrun(); wait_ms(100); }
 		if (P.abort) { pthread_mutex_unlock(&mx); break; }
 		q_get(&P.vq, &pkt, &ps);
-		/* Automatic mode: when more than a tenth of the frames of the last 3 s came out of the
-		 * decoder too late, take one more short cut; the last one (key frames only) is for
-		 * video that keeps falling behind by more than a second. */
+		/* Automatic mode, judged every 3 s.
+		 * More than a tenth of the frames came out of the decoder too late: one more short cut
+		 * (bilinear scaling, then no deblocking, then frames nothing depends on left out).
+		 * Fewer than a twentieth late for a while (12 s at first): one short cut less, down to
+		 * where this video started.  If that brings the lateness straight back, the short cut
+		 * returns and the next attempt waits twice as long (up to 5 minutes), so a video that
+		 * needs the short cut does not flicker between the two.
+		 * There is no "key frames only" step any more: a decoder that cannot keep up even with
+		 * all short cuts jumps ahead to a key frame now and then instead (see "resync"). */
 		if (cfg.speed == 0) {
 			double now = now_s();
 			if (now - P.win_t0 > 3.0) {
 				if (P.win_dec > 20 && P.win_late * 10 > P.win_dec) {
+					if (now - last_down < 15.0 && calm_need < 100) calm_need *= 2;
+					calm = 0;
 					if (!P.sc_down && cfg.scaler >= 2) { P.sc_down = 1; fprintf(stderr, "nz-player: decoder behind: scaling with the bilinear filter from here\n"); }
-					else if (P.level < 3) P.level++;
-					else if (P.level == 3 && P.win_late_sum / P.win_late > 1.0) P.level = 4;
-					fprintf(stderr, "nz-player: decoding short cuts level %d\n", P.level);
-				}
+					else if (P.level < 3) { P.level++; fprintf(stderr, "nz-player: decoder behind: short cuts level %d\n", P.level); }
+				} else if (P.win_dec > 20 && P.win_late * 20 < P.win_dec) {
+					if (++calm >= calm_need && P.level > base) {
+						P.level--; calm = 0; last_down = now;
+						fprintf(stderr, "nz-player: decoder keeps up: short cuts level %d (next attempt after %d s of calm)\n", P.level, calm_need * 3);
+					}
+				} else calm = 0;
 				P.win_t0 = now; P.win_dec = P.win_late = 0; P.win_late_sum = 0;
 			}
+			if (P.level > 3) P.level = 3;
 		} else P.level = cfg.speed == 1 ? 0 : cfg.speed;
+		cl = clk_get();
 		level = P.level;
 		pthread_cond_broadcast(&cv);
 		pthread_mutex_unlock(&mx);
 		if (ps != serial) {
 			avcodec_flush_buffers(ctx); serial = ps; last_pts = NAN;
 			pthread_mutex_lock(&mx); P.win_t0 = now_s() + 2.0; P.win_dec = P.win_late = 0; P.win_late_sum = 0;
-			if (P.level == 4 && cfg.speed == 0) P.level = 3;   /* give full motion another chance */
+			resync = 0;
 			pthread_mutex_unlock(&mx);   /* the first moments after a seek do not count */
+		}
+		/* "resync": the picture is more than 1.5 s behind the sound although every short cut
+		 * is in use.  Nothing is decoded until the first key frame that lies a little ahead of
+		 * the sound; the picture stands still for that moment and then moves again, in step.
+		 * (Before 0.3.8 the player decoded key frames only from then on, for good, and beyond
+		 * ten seconds of delay stopped noticing the delay at all.) */
+		if (resync && pkt) {
+			double t = pkt->pts != AV_NOPTS_VALUE ? pkt->pts * av_q2d(ctx->pkt_timebase) : NAN;
+			if (!(pkt->flags & AV_PKT_FLAG_KEY) || isnan(t) || (!isnan(cl) && t < cl + 0.3)) {
+				n_skipped++; pthread_mutex_lock(&mx); P.dropped++; pthread_mutex_unlock(&mx);
+				av_packet_free(&pkt); continue;
+			}
+			avcodec_flush_buffers(ctx); last_pts = NAN; resync = 0;
+			fprintf(stderr, "nz-player: picture was behind the sound; left out %d frames and continued at the key frame at %.2f s\n", n_skipped, t);
+			pthread_mutex_lock(&mx); P.win_t0 = now_s() + 1.0; P.win_dec = P.win_late = 0; P.win_late_sum = 0; pthread_mutex_unlock(&mx);
 		}
 		apply_level(ctx, level);
 		if (avcodec_send_packet(ctx, pkt) < 0 && pkt) { av_packet_free(&pkt); continue; }
@@ -390,6 +420,7 @@ static void video_sw(AVCodecContext *ctx)
 		av_packet_free(&pkt);
 		while (avcodec_receive_frame(ctx, fr) >= 0) {
 			double pts, m, late, now; int dw, dh, slot, flags, cs, range, stale = 0;
+			if (slow_ms) usleep((useconds_t)slow_ms * 1000);   /* test hook: a processor too slow for this video */
 			struct pic *p; uint8_t *dst[4] = {0}; int dstride[4] = {0};
 			if (fr->best_effort_timestamp != AV_NOPTS_VALUE) pts = fr->best_effort_timestamp * av_q2d(ctx->pkt_timebase);
 			else pts = isnan(last_pts) ? 0 : last_pts + frame_dur;
@@ -401,7 +432,12 @@ static void video_sw(AVCodecContext *ctx)
 			 * changed for a while - a late picture is better than a frozen one. */
 			m = clk_get(); now = now_s();
 			late = P.clk_run && !isnan(m) && serial == P.serial ? m - pts : 0;
-			if (late > 10.0) late = 0;           /* time stamps jumped; that is not lateness */
+			if (late > 30.0) late = 0;           /* time stamps jumped; that is not lateness */
+			if (resync) { pthread_mutex_unlock(&mx); av_frame_unref(fr); continue; }   /* still coming out of the decoder; of no use now */
+			if (late > 1.5 && cfg.speed == 0 && level >= 3 && now >= P.win_t0 && now - last_resync > 4.0) {
+				resync = 1; n_skipped = 0; last_resync = now; P.dropped++;
+				pthread_mutex_unlock(&mx); av_frame_unref(fr); continue;
+			}
 			if (now >= P.win_t0) { P.win_dec++; if (late > LATE_S) { P.win_late++; P.win_late_sum += late; } }
 			if (late > LATE_S && P.shown_serial == serial && now - last_conv < 0.15) { P.dropped++; pthread_mutex_unlock(&mx); av_frame_unref(fr); continue; }
 			last_conv = now;
