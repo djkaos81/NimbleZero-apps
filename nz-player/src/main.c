@@ -192,6 +192,7 @@ static int help_screen(void)
 		"         T sound  S subtitles  M mute",
 		"         J/K sound earlier/later",
 		"         1-9 jump  I info  ↵ bar",
+		"Music    V cover / visualizer",
 		"Arrow keys (Fn) work like F/X/Z/C.",
 	};
 	return nzk_help("Keys", "v" NZP_VERSION, l, (int)(sizeof(l) / sizeof(l[0])));
@@ -283,12 +284,60 @@ static void draw_info(const struct pl_info *in)
 	nzui_text(4, y, NZK_TEXT, "buffer %.1f s  screen:%s", in->buffered, plat_output());
 }
 
+/* ---------------- Now Playing: sound without a picture ---------------- */
+#define COVER 112                            /* cover art, square */
+static char np_pos[16];                      /* position in the queue, for the title bar ("3/12") */
+
+static void np_format(char *b, size_t n, const struct pl_info *in)
+{
+	char codec[24]; int i;
+	for (i = 0; in->acodec[i] && i < 23; i++) codec[i] = (char)(in->acodec[i] >= 'a' && in->acodec[i] <= 'z' ? in->acodec[i] - 32 : in->acodec[i]);
+	codec[i] = 0;
+	if (in->rate > 0) snprintf(b, n, "%s  %.1f kHz  %s", codec, in->rate / 1000.0, in->channels == 1 ? "mono" : in->channels == 2 ? "stereo" : "surround");
+	else snprintf(b, n, "%s", codec);
+}
+
+static void draw_now_playing(const char *name, const struct pl_meta *m, const struct pl_info *in, const uint16_t *cover, int have_cover)
+{
+	const char *title = m->title[0] ? m->title : name; char fmt[64], tr[64] = "", aa[520];
+	const int lh = nzui_ch + 4, y_end = nzui_h - OSD_H;        /* the bar at the bottom starts there */
+	int kind = cfg.viz == VIZ_COVER && !have_cover ? VIZ_SPECTRUM : cfg.viz;
+	nzui_clear(NZK_BG);
+	nzk_title("Now Playing", np_pos[0] ? np_pos : NULL);
+	np_format(fmt, sizeof(fmt), in);
+	if (m->track[0]) {
+		int a = atoi(m->track); const char *sl = strchr(m->track, '/');
+		if (a > 0 && sl && atoi(sl + 1) > 0) snprintf(tr, sizeof(tr), "Track %d of %d", a, atoi(sl + 1));
+		else if (a > 0) snprintf(tr, sizeof(tr), "Track %d", a);
+	}
+	if (kind == VIZ_COVER) {                 /* the cover at the left, the titles beside it */
+		int x = 6 + COVER + 8, cols = (nzui_w - x - 4) / nzui_cw, y = NZK_TITLE_H + 6;
+		for (int j = 0; j < COVER; j++) memcpy(&nzui_fb[(NZK_TITLE_H + 4 + j) * SCR_W + 6], cover + j * COVER, COVER * 2);
+		nzk_text_scroll(x, y, NZK_HI, cols, title, 1); y += lh + 2;
+		if (m->artist[0]) { nzk_text_scroll(x, y, NZK_TEXT, cols, m->artist, 0); y += lh; }
+		if (m->album[0]) { nzk_text_scroll(x, y, NZK_TEXT2, cols, m->album, 0); y += lh; }
+		if (m->date[0]) { nzk_text(x, y, NZK_MUTED, cols, m->date); y += lh; }
+		y += 4;
+		if (tr[0]) { nzk_text(x, y, NZK_MUTED, cols, tr); y += lh; }
+		nzk_text(x, y, NZK_MUTED, cols, fmt);
+	} else {                                 /* the titles above, the visualizer below */
+		int y = NZK_TITLE_H + 4, vy;
+		nzk_text_scroll(4, y, NZK_HI, NZK_COLS - 1, title, 1); y += lh;
+		if (m->artist[0] && m->album[0]) snprintf(aa, sizeof(aa), "%s \u00B7 %s", m->artist, m->album);
+		else snprintf(aa, sizeof(aa), "%s", m->artist[0] ? m->artist : m->album[0] ? m->album : fmt);
+		nzk_text_scroll(4, y, NZK_TEXT2, NZK_COLS - 1, aa, 0); y += lh + 2;
+		vy = y;
+		viz_draw(kind, 4, vy, nzui_w - 8, y_end - 4 - vy);
+	}
+}
+
 /* Play one item.  A file (not a network address) resumes where it was left. */
 static int play(const char *url, const char *title, const char *ua, const char *ref, int flags, const char *next)
 {
 	const char *local_path = is_url(url) ? NULL : url;
 	static uint16_t vframe[SCR_W * SCR_H];
 	struct nzui_event ev; struct pl_info in; enum pl_state st;
+	static uint16_t cover[COVER * COVER]; static struct pl_meta meta; int have_cover = -1; double meta_at = 0;
 	double osd_until, toast_until = 0, last_draw = 0, opened_at = 0, live_since = now_s(), retry_at = 0, start = 0;
 	char toast[80] = ""; int result = PLAY_BACK, muted_vol = -1, osd_pinned = 0, reconnects = 0, played = 0, fails = 0, wait = 20, resumed = 0;
 
@@ -334,18 +383,17 @@ static int play(const char *url, const char *title, const char *ua, const char *
 		pos = pl_position(); dur = pl_duration();
 		/* a live stream played from the queue gives way after the time set in Options */
 		if ((flags & PF_QUEUE) && cfg.move_on_min && dur <= 0 && st == PL_PLAYING && t - live_since >= cfg.move_on_min * 60.0) { result = PLAY_ENDED; goto leave; }
-		if (changed || t - last_draw > 0.2 || pl_sub_due()) {
+		int np = !in.has_video && in.has_audio && st != PL_OPENING && st != PL_ERROR;   /* Now Playing */
+		if (np && (have_cover < 0 || (in.live && t - meta_at > 5))) {
+			if (have_cover < 0) have_cover = pl_cover(cover, COVER);
+			pl_meta(&meta); meta_at = t;
+		}
+		if (plat_screen_off()) last_draw = t;    /* nothing to draw */
+		else if (changed || t - last_draw > 0.2 || pl_sub_due() || (np && st == PL_PLAYING && (cfg.viz != VIZ_COVER || !have_cover) && t - last_draw > 0.033)) {
 			int bar = osd_pinned || t < osd_until || st != PL_PLAYING || !in.has_video;
 			memcpy(nzui_fb, vframe, sizeof(vframe));
 			pl_sub_draw(nzui_fb, bar && in.has_video ? OSD_H : 0);   /* above the bar while it is shown */
-			if (!in.has_video && in.has_audio && st != PL_OPENING && st != PL_ERROR) {
-				nzui_clear(NZUI_BLACK);
-				for (int i = 0; i < 5; i++) {      /* a few bars so the screen is not empty */
-					int h = 8 + (int)((i * 37 + (long)(t * 6) * (i + 3)) % 30) * (st == PL_PLAYING);
-					nzui_rect(nzui_w / 2 - 30 + i * 13, nzui_h / 2 + 5 - h, 9, h, NZK_BAR);
-				}
-				nzk_text((nzui_w - nzui_cw * nzui_cells("Sound only")) / 2, nzui_h / 2 + 15, NZK_MUTED, NZK_COLS, "Sound only");
-			}
+			if (np) draw_now_playing(title, &meta, &in, cover, have_cover > 0);
 			if (retry_at) draw_box(played ? "Stream stopped" : "No answer yet", played ? "Reconnecting..." : "Trying once more...");
 			else if (st == PL_OPENING) draw_box("Opening...", "Esc: cancel");
 			else if (st == PL_BUFFERING && in.net && in.buffer_need > 0.2) {
@@ -385,6 +433,12 @@ static int play(const char *url, const char *title, const char *ua, const char *
 			if (cfg.volume > 100) cfg.volume = 100;
 			if (cfg.volume < 0) cfg.volume = 0;
 			muted_vol = -1; TOAST("Volume %d%%", cfg.volume);
+			break;
+		case KEY_V:                          /* Now Playing: cover art, spectrum, oscilloscope, VU meters */
+			if (ev.value == 1 && !in.has_video && in.has_audio) {
+				do cfg.viz = (cfg.viz + 1) % VIZ_COUNT; while (cfg.viz == VIZ_COVER && have_cover == 0);
+				TOAST("%s", viz_names[cfg.viz]);
+			}
 			break;
 		case KEY_M: if (ev.value == 1) { if (muted_vol >= 0) { cfg.volume = muted_vol; muted_vol = -1; TOAST("Volume %d%%", cfg.volume); } else { muted_vol = cfg.volume; cfg.volume = 0; TOAST("Muted"); } } break;
 		case KEY_A: if (ev.value == 1) { cfg.aspect = (cfg.aspect + 1) % 3; TOAST("%s", aspect_names[cfg.aspect]); } break;
@@ -431,12 +485,13 @@ leave:
 /* Plays l from *pos.  N / P (and Z / C on a live stream) move through the list.  From the
  * queue (PF_QUEUE) the next entry follows when one ends or cannot be played; otherwise the
  * end of an entry ends the list.  Returns -1 if the program should leave. */
-static int play_list(struct ilist *l, int *pos, int flags)
+static int play_list_(struct ilist *l, int *pos, int flags)
 {
 	int fails = 0, cont = 0;
 	while (l->n > 0 && *pos >= 0 && *pos < l->n) {
 		struct item *it = &l->it[*pos]; int r;
 		if (flags & PF_QUEUE) queue_cur = *pos;
+		if (l->n > 1) snprintf(np_pos, sizeof(np_pos), "%d/%d", *pos + 1, l->n); else np_pos[0] = 0;
 		r = play(it->url, it->title, it->ua, it->ref, flags | (l->n > 1 ? PF_LIST : 0) | cont, *pos + 1 < l->n ? l->it[*pos + 1].url : NULL);
 		cont = 0;
 		if (r == PLAY_GAPLESS) { (*pos)++; cont = PF_CONTINUE; continue; }
@@ -452,6 +507,7 @@ static int play_list(struct ilist *l, int *pos, int flags)
 	}
 	return 0;
 }
+static int play_list(struct ilist *l, int *pos, int flags) { int r = play_list_(l, pos, flags); np_pos[0] = 0; return r; }
 
 /* a short note in place of the path line ("3 added to the queue") */
 static char note[120]; static double note_until;

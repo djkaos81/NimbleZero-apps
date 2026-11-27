@@ -72,6 +72,9 @@ static struct {
 	/* gapless: the file that follows (pl_set_next); once the reader reaches the end of this
 	 * one it opens that and reads on from it (pend_ic, pend_a), and the sound thread changes
 	 * over to it where its first packet begins (a marker packet in the sound queue) */
+	/* the sound as written, for the visualizers: VZ frames of stereo before the volume, and
+	 * where the device is in it (vz_mark frames written minus what it still held, at vz_mark_t) */
+	int16_t vz[2 * 8192]; long long vz_fill, vz_written; double vz_mark, vz_mark_t; int vz_rate;
 	char next_url[2048], pend_url[2048]; AVFormatContext *pend_ic; int pend_a, track, next_given;   /* next_given: track for which pl_set_next was called */
 	double br_t0, br_kbps; unsigned long br_bytes;   /* data rate of the picture stream, from its time stamps */
 } P;
@@ -293,6 +296,10 @@ static void *audio_thread(void *arg)
 			n = swr_convert(swr, (uint8_t **)&buf, buf_frames, (const uint8_t **)fr->extended_data, fr->nb_samples);
 			av_frame_unref(fr);
 			if (n <= 0) continue;
+			pthread_mutex_lock(&mx);             /* for the visualizers, before the volume */
+			for (int i = 0; i < n; i++) { int k = (int)(P.vz_fill++ & 8191); P.vz[k * 2] = buf[i * 2]; P.vz[k * 2 + 1] = buf[i * 2 + 1]; }
+			P.vz_rate = out_rate;
+			pthread_mutex_unlock(&mx);
 			if (cfg.volume < 100) {              /* square law: the lower half of the scale stays usable */
 				int g = cfg.volume * cfg.volume * 32768 / 10000;
 				for (int i = 0; i < n * 2; i++) buf[i] = (int16_t)((buf[i] * g) >> 15);
@@ -324,6 +331,7 @@ static void *audio_thread(void *arg)
 					if (getenv("NZP_DEBUG")) { static double last; double n_ = now_s(); if (n_ - last > 1) { last = n_; fprintf(stderr, "nz-player: [debug] t=%.2f sound pts %.3f, device holds %.0f ms\n", n_, pts_end, lat * 1000); } }
 					pthread_mutex_lock(&mx);
 					if (serial == P.serial && P.clk_run) clk_set(pts_end - lat + cfg.av_delay_ms / 1000.0);
+					P.vz_written += piece; P.vz_mark = P.vz_written - lat * out_rate; P.vz_mark_t = now_s();
 					pthread_mutex_unlock(&mx);
 				}
 			}
@@ -1099,6 +1107,78 @@ void pl_set_next(const char *url)
 	pthread_cond_broadcast(&cv);
 	pthread_mutex_unlock(&mx);
 }
+/* the n stereo frames the listener hears now (n <= 4096); the sample rate, 0 if none yet */
+int pl_viz(int16_t *out, int n)
+{
+	int rate; long long end;
+	pthread_mutex_lock(&mx);
+	rate = P.vz_rate;
+	end = (long long)(P.vz_mark + (P.user_paused || P.buffering ? 0 : (now_s() - P.vz_mark_t) * rate));
+	if (end > P.vz_written) end = P.vz_written;
+	if (end > P.vz_fill) end = P.vz_fill;
+	if (end < P.vz_fill - 8192 + n) end = P.vz_fill - 8192 + n;
+	if (!rate || end < n) { memset(out, 0, (size_t)n * 4); rate = rate ? rate : 0; }
+	else for (int i = 0; i < n; i++) { int k = (int)((end - n + i) & 8191); out[i * 2] = P.vz[k * 2]; out[i * 2 + 1] = P.vz[k * 2 + 1]; }
+	pthread_mutex_unlock(&mx);
+	return rate;
+}
+
+/* titles of the file playing (empty where it has none) */
+void pl_meta(struct pl_meta *m)
+{
+	static const char *const key[5] = { "title", "artist", "album", "track", "date" };
+	char *dst[5] = { m->title, m->artist, m->album, m->track, m->date };
+	memset(m, 0, sizeof(*m));
+	pthread_mutex_lock(&mx);
+	for (int k = 0; P.ic && k < 5; k++) {
+		AVDictionaryEntry *e = av_dict_get(P.ic->metadata, key[k], NULL, 0);
+		if (!e && P.a_idx >= 0) e = av_dict_get(P.ic->streams[P.a_idx]->metadata, key[k], NULL, 0);
+		if (!e && k == 1) e = av_dict_get(P.ic->metadata, "album_artist", NULL, 0);
+		if (!e && k == 0) e = av_dict_get(P.ic->metadata, "StreamTitle", NULL, 0);   /* internet radio */
+		if (e && e->value) snprintf(dst[k], sizeof(m->title), "%s", e->value);
+	}
+	pthread_mutex_unlock(&mx);
+}
+
+/* the picture inside a music file (cover art), fitted into size x size; 1 if there is one */
+int pl_cover(uint16_t *out, int size)
+{
+	AVPacket *pkt = NULL; AVCodecParameters *par = avcodec_parameters_alloc(); AVCodecContext *c = NULL;
+	AVFrame *f = av_frame_alloc(); struct SwsContext *sw = NULL; int ok = 0;
+	if (!par || !f) goto done;
+	pthread_mutex_lock(&mx);
+	for (unsigned i = 0; P.ic && i < P.ic->nb_streams; i++) {
+		AVStream *st = P.ic->streams[i];
+		if ((st->disposition & AV_DISPOSITION_ATTACHED_PIC) && st->attached_pic.size > 0) {
+			pkt = av_packet_clone(&st->attached_pic);
+			avcodec_parameters_copy(par, st->codecpar);
+			break;
+		}
+	}
+	pthread_mutex_unlock(&mx);
+	if (!pkt) goto done;
+	{
+		const AVCodec *dec = avcodec_find_decoder(par->codec_id);
+		if (!dec || !(c = avcodec_alloc_context3(dec)) || avcodec_parameters_to_context(c, par) < 0 || avcodec_open2(c, dec, NULL) < 0) goto done;
+	}
+	if (avcodec_send_packet(c, pkt) < 0) goto done;
+	avcodec_send_packet(c, NULL);
+	if (avcodec_receive_frame(c, f) < 0 || f->width <= 0 || f->height <= 0) goto done;
+	{
+		int w = f->width >= f->height ? size : size * f->width / f->height, h = f->height >= f->width ? size : size * f->height / f->width;
+		uint8_t *dst[4] = { NULL }; int ls[4] = { size * 2 };
+		if (w < 1) w = 1;
+		if (h < 1) h = 1;
+		memset(out, 0, (size_t)size * size * 2);
+		dst[0] = (uint8_t *)(out + (size - h) / 2 * size + (size - w) / 2);
+		if (!(sw = sws_getContext(f->width, f->height, f->format, w, h, AV_PIX_FMT_RGB565, SWS_AREA, NULL, NULL, NULL))) goto done;
+		ok = sws_scale(sw, (const uint8_t *const *)f->data, f->linesize, 0, f->height, dst, ls) > 0;
+	}
+done:
+	sws_freeContext(sw); av_frame_free(&f); avcodec_free_context(&c); avcodec_parameters_free(&par); av_packet_free(&pkt);
+	return ok;
+}
+
 int pl_track(void) { int t; pthread_mutex_lock(&mx); t = P.track; pthread_mutex_unlock(&mx); return t; }
 double pl_duration(void)
 {

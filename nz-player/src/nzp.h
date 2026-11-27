@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include "nzui_kit.h"   /* nzui.h and the shared look of NimbleZero apps (SDK) */
 
-#define NZP_VERSION "0.4.1"
+#define NZP_VERSION "0.4.2"
 #define SCR_W 320
 #define SCR_H 170
 
@@ -26,6 +26,7 @@ struct config {
 	int sub_size;      /* 0 small, 1 normal, 2 large */
 	int hwdec;         /* decode H.264 on the GPU when the system offers it */
 	int move_on_min;   /* a live stream played from the queue gives way to the next entry after this (0: never) */
+	int viz;           /* Now Playing: VIZ_COVER (cover art, or the spectrum without one) .. VIZ_VU */
 	int gapless;       /* sound files from the queue follow each other without a pause */
 	int screen_off_play;   /* the screen may switch off while sound without a picture plays */
 	char user_agent[160];
@@ -63,6 +64,7 @@ void plat_present_stats(double *avg_ms, double *max_ms); /* since the last call 
 int  plat_poll(struct nzui_event *ev, int timeout_ms);  /* 1 key, 0 nothing, -1 leave */
 const char *plat_output(void);
 void plat_allow_idle(int ok);                            /* may the screen switch off when no key is pressed? */
+int    plat_screen_off(void);         /* the screen is off (nothing needs drawing) */
 
 /* ---------------- sound output (audio.c) ---------------- */
 int    aout_open(int rate, int channels);               /* signed 16 bit; never fails: falls back to "none" */
@@ -126,7 +128,15 @@ struct pl_info {
 };
 void   pl_open(const char *url, const char *ua, const char *referer, double start_pos);
 void   pl_close(void);
-void   pl_set_next(const char *url);    /* gapless: a local sound file to read on with at the end (NULL: none) */
+struct pl_meta { char title[256], artist[256], album[256], track[256], date[256]; };
+void   pl_meta(struct pl_meta *m);      /* titles of the file playing */
+int    pl_cover(uint16_t *out, int size);   /* cover art fitted into size x size RGB565; 1 if there is one */
+int    pl_viz(int16_t *stereo, int n);  /* the n frames heard now; returns the sample rate (0: none yet) */
+void   pl_set_next(const char *url);
+/* visualizers (viz.c) */
+enum { VIZ_COVER, VIZ_SPECTRUM, VIZ_SCOPE, VIZ_VU, VIZ_COUNT };
+extern const char *const viz_names[VIZ_COUNT];
+void   viz_draw(int kind, int x, int y, int w, int h);    /* gapless: a local sound file to read on with at the end (NULL: none) */
 int    pl_track(void);                  /* counts the changes to the next file made that way */
 enum pl_state pl_state(void);
 const char *pl_error(void);

@@ -123,6 +123,7 @@ static void backlight_power(int on)
 #else
 static void backlight_power(int on) { (void)on; }
 #endif
+int plat_screen_off(void) { return screen_off; }
 void plat_allow_idle(int ok) { idle_ok = ok; if (!ok) last_key = now_s(); }
 
 /* how long handing a picture to the screen takes (shown in the technical overlay) */

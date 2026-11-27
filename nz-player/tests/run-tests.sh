@@ -65,6 +65,15 @@ HOME="$W/g" NZP_CONFIG_DIR="$W/cfgg" NZP_AUDIO_DUMP="$W/g.pcm" NZP_KEYS="$K" tim
 sz=$(stat -c %s "$W/g.pcm" 2>/dev/null || echo 0)
 ok "gapless: three sound files follow without a pause" "[ $rc -eq 0 ] && [ \$(grep -c 'gapless: now playing the next' '$W/log') -eq 2 ] && [ $sz -ge 1058400 ] && [ $sz -le 1058800 ]"
 
+# Now Playing: a music file with cover art and titles; V goes on to the spectrum (saved)
+mkdir -p "$W/np" "$W/cfgnp"
+ffmpeg -loglevel error -y -f lavfi -i testsrc2=s=300x300 -frames:v 1 "$W/cover.png"
+ffmpeg -loglevel error -y -f lavfi -i "sine=f=440:r=44100:d=8" -i "$W/cover.png" -map 0 -map 1 -c:a libmp3lame -c:v png -disposition:v attached_pic \
+	-metadata title="Song" -metadata artist="Band" -metadata album="Album" -metadata track="3/12" "$W/np/song.mp3"
+K="enter,wait:1500,shot:$W/np1.ppm,v,wait:1000,shot:$W/np2.ppm,esc,wait:100"
+HOME="$W/np" NZP_CONFIG_DIR="$W/cfgnp" NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
+ok "Now Playing: cover art, then the spectrum" "[ $rc -eq 0 ] && [ \$(colours $W/np1.ppm) -gt 60 ] && [ \$(colours $W/np2.ppm) -lt 40 ] && grep -q '^viz=1' '$W/cfgnp/config'"
+
 # The GPU code path of the player, with the stand-in decoder of tests/hwdec_fake.c ("make fake"):
 #   NZP_TEST_FAKE=1 tests/run-tests.sh ./nz-player-fake
 # subtitles: a file next to the video (Windows-1252, to test the conversion) and a track inside it

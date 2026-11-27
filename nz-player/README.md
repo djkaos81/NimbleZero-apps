@@ -54,6 +54,17 @@ The player opens with three tabs; **Tab** goes to the next (Shift+Tab: the one b
   **S** saves the queue as `~/playlists/<name>.m3u`. The queue is kept between runs
   (`~/.config/nz-player/queue.m3u`).
 
+**Now Playing.** Sound without a picture (music files, internet radio) shows the Now Playing
+screen: the title, artist, album, year, track number and format of the file, with its cover
+art (the picture inside the file) or a visualizer. **V** goes through them: cover art (left
+out when the file has none), **spectrum** (bars from 40 Hz to 16 kHz on a logarithmic scale,
+levels in dB, with peaks that fall back slowly), **oscilloscope** (the wave, held still at a
+rising zero crossing) and **VU meters** (level and peak of each channel, -48 to 0 dB; yellow
+from -6, red from -1 dB). The choice is kept. The visualizers follow the sound being heard
+(what was written to the sound output minus what it still holds), at about 30 pictures a
+second, and nothing is drawn while the screen is off. The title bar shows the position in
+the queue or folder ("3/12").
+
 Streams can be queued too. A live stream from the queue plays until you move on (N, or Z / C)
 or until the time set in "Queued streams move on" has passed; when it ends or fails (after
 the reconnect attempts), the queue goes on. On a live stream played from a list or the
@@ -83,6 +94,7 @@ queue, **Z / C** change channel (previous / next entry); on a file they seek.
 | | T | next sound track (shows its language) |
 | | S | next subtitle track, then off |
 | | M | mute |
+| | V | Now Playing: cover art, spectrum, oscilloscope, VU meters |
 | | J / K | sound 25 ms earlier / later against the picture |
 | | 1 - 9 | jump to 10 % - 90 %; 0: start |
 | | I | technical overlay (see below) |
@@ -372,10 +384,11 @@ Test hooks, any build: `NZP_HEADLESS=1` (no screen or keyboard),
 screenshots), `NZP_AUDIO=pulse|alsa|none`, `NZP_CONFIG_DIR`, `NZP_DEBUG=1`,
 `NZP_STREAMS_DIR` (folder of tab Stream), `NZP_AUDIO_DUMP=file` (every sample written to
 the sound output, with silence wherever the output would have run dry: the gapless test
-checks its length). `tests/run-tests.sh` has 14 checks since 0.4.1.
+checks its length). `tests/run-tests.sh` has 15 checks since 0.4.2.
 
 ## Not in this version
 
 Hardware decoding of HEVC (the chip decodes H.264 and MPEG-4 only), teletext subtitles,
 a way to type in a stream address on the device, favourites, programme guide (EPG),
-playlists that repeat or shuffle. The Now Playing screen and visualizers, tracker, chiptune, SID and xSF formats (planned).
+playlists that repeat or shuffle. Tracker, chiptune, SID and xSF formats, with
+their own visualizers (pattern view, chip voices) (planned).
