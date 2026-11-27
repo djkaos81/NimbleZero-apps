@@ -24,32 +24,6 @@ int is_url(const char *s)
 	return 1;
 }
 
-/* The 8x8 font has ASCII only.  Accented Latin letters lose their accent, typographic
- * quotes and dashes become plain ones, anything else becomes '?'. */
-void text_ascii(char *dst, size_t n, const char *src)
-{
-	static const char lat1[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
-	const unsigned char *s = (const unsigned char *)src; size_t o = 0;
-	if (!n) return;
-	while (*s && o + 1 < n) {
-		unsigned c = *s++; int more = 0;
-		if (c < 0x80) { dst[o++] = c < 32 ? ' ' : (char)c; continue; }
-		if ((c & 0xE0) == 0xC0) { c &= 0x1F; more = 1; }
-		else if ((c & 0xF0) == 0xE0) { c &= 0x0F; more = 2; }
-		else if ((c & 0xF8) == 0xF0) { c &= 0x07; more = 3; }
-		else { dst[o++] = '?'; continue; }
-		while (more-- && (*s & 0xC0) == 0x80) c = (c << 6) | (*s++ & 0x3F);
-		if (c >= 0xC0 && c <= 0xFF) dst[o++] = lat1[c - 0xC0];
-		else if (c == 0x2018 || c == 0x2019) dst[o++] = '\'';
-		else if (c == 0x201C || c == 0x201D) dst[o++] = '"';
-		else if (c == 0x2013 || c == 0x2014) dst[o++] = '-';
-		else if (c == 0xA0) dst[o++] = ' ';
-		else if (c == 0xFEFF || (c >= 0x300 && c <= 0x36F)) ;   /* byte order mark, combining accents: nothing */
-		else dst[o++] = '?';
-	}
-	dst[o] = 0;
-}
-
 static char *dup_trim(const char *s, size_t len)
 {
 	while (len && (*s == ' ' || *s == '\t')) { s++; len--; }

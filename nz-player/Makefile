@@ -11,14 +11,14 @@
 #   ROOTFS         root file system of the NimbleZero image the package is for (libraries)
 #   FFMPEG_SRC     unpacked FFmpeg source of the version in that image (headers only)
 NAME    = nz-player
-VERSION = 0.3.10
+VERSION = 0.3.11
 CROSS_COMPILE ?= aarch64-linux-
 ROOTFS  ?= /path/to/rootfs
 FFMPEG_SRC ?= /path/to/ffmpeg-6.1.5
 CFLAGS  ?= -O2 -g0
 WARN    = -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -std=gnu11
 SRC     = src/main.c src/player.c src/hwdec.c src/yuv565.c src/subs.c src/audio.c src/plat.c src/m3u.c src/config.c
-HDR     = src/nzp.h nzui/nzui.h
+HDR     = src/nzp.h nzui/nzui.h nzui/nzui_kit.h nzui/nzui_font_ascii.h nzui/nz_keymap.h
 LIBS    = -lavformat -lavcodec -lswscale -lswresample -lavutil -lasound -lpthread -ldl -lm
 
 $(NAME): $(SRC) $(HDR) build/include/libavutil/avconfig.h

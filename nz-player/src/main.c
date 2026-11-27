@@ -19,104 +19,26 @@
 #include <linux/input-event-codes.h>
 #include "nzp.h"
 
-#define C_BAR   NZUI_RGB(30, 70, 170)
-#define C_HI    NZUI_RGB(250, 200, 60)
-#define C_SEL   NZUI_RGB(40, 40, 60)
-#define C_FOOT  NZUI_RGB(25, 25, 25)
-#define C_DIR   NZUI_RGB(120, 190, 255)
-#define C_RED   NZUI_RGB(230, 60, 60)
-#define C_GREEN NZUI_RGB(90, 220, 110)
-#define COLS    40
-#define LIST_Y  24
-#define ROW_H   10
-#define ROWS    ((SCR_H - LIST_Y - 12) / ROW_H)
+/* Everything outside the picture is drawn with the kit of the NimbleZero SDK (nzui_kit.h,
+ * see its STYLE.md): colours NZK_*, sizes from the system font's cell (nzui_cw x nzui_ch). */
+#define OSD_H     (2 * nzui_ch + 14)       /* 30: the bar at the bottom during playback */
+#define OSD_Y1    (nzui_h - OSD_H + 3)     /* its first line: state and title */
+#define OSD_Y2    (nzui_h - nzui_ch - 5)   /* its second line: time and position */
+#define INFO_LH   (nzui_ch + 1)            /* line of the technical overlay */
 
-enum { NAV_NONE, NAV_UP, NAV_DOWN, NAV_PGUP, NAV_PGDN };
-static int nav_key(int k)
-{
-	switch (k) {
-	case KEY_UP: case KEY_F: case KEY_K: return NAV_UP;
-	case KEY_DOWN: case KEY_X: case KEY_J: return NAV_DOWN;
-	case KEY_LEFT: case KEY_Z: case KEY_PAGEUP: return NAV_PGUP;
-	case KEY_RIGHT: case KEY_C: case KEY_PAGEDOWN: return NAV_PGDN;
-	}
-	return NAV_NONE;
-}
-static void nav_move(int nav, int *sel, int n)
-{
-	if (nav == NAV_UP) *sel = *sel > 0 ? *sel - 1 : n - 1;
-	else if (nav == NAV_DOWN) *sel = *sel < n - 1 ? *sel + 1 : 0;
-	else if (nav == NAV_PGUP) *sel = *sel > ROWS ? *sel - ROWS : 0;
-	else if (nav == NAV_PGDN) *sel = *sel + ROWS < n ? *sel + ROWS : n - 1;
-	if (*sel < 0) *sel = 0;
-}
-
-int ui_scrolling;
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 
 /* ---------------- drawing helpers ---------------- */
-static void text(int x, int y, uint16_t c, int maxch, const char *s)
-{
-	char a[160];
-	text_ascii(a, sizeof(a), s);
-	if (maxch < (int)sizeof(a) && maxch >= 0) a[maxch] = 0;
-	nzui_text(x, y, c, "%s", a);
-}
-/* text that does not fit moves sideways while it is selected */
-static void text_scroll(int x, int y, uint16_t c, int maxch, const char *s, int selected)
-{
-	char a[600]; int n;
-	text_ascii(a, sizeof(a), s); n = (int)strlen(a);
-	if (n > maxch && selected) {
-		ui_scrolling = 1;
-		int span = n - maxch + 8, off = (int)(now_s() * 4) % span - 4;
-		if (off < 0) off = 0;
-		if (off > n - maxch) off = n - maxch;
-		text(x, y, c, maxch, a + off);
-	} else {
-		if (n > maxch) { a[maxch - 1] = '~'; a[maxch] = 0; }
-		text(x, y, c, maxch, a);
-	}
-}
 static void dim(int x, int y, int w, int h)
 {
 	for (int j = y < 0 ? 0 : y; j < y + h && j < SCR_H; j++)
 		for (int i = x < 0 ? 0 : x; i < x + w && i < SCR_W; i++) nzui_fb[j * SCR_W + i] = (nzui_fb[j * SCR_W + i] >> 2) & 0x39E7;
-}
-static void title_bar(const char *left, const char *right)
-{
-	time_t t = time(NULL); struct tm *tm = localtime(&t);
-	nzui_rect(0, 0, SCR_W, 12, C_BAR);
-	text(4, 2, NZUI_WHITE, 26, left);
-	if (right) text(SCR_W - 8 * 6 - 8 * (int)strlen(right) - 8, 2, NZUI_WHITE, 12, right);
-	nzui_text(SCR_W - 8 * 5 - 4, 2, NZUI_WHITE, "%02d:%02d", tm->tm_hour, tm->tm_min);
-}
-static void footer(const char *s)
-{
-	nzui_rect(0, SCR_H - 11, SCR_W, 11, C_FOOT);
-	text(4, SCR_H - 9, NZUI_GREY, 39, s);
-}
-static void scrollbar(int top, int n)
-{
-	if (n <= ROWS) return;
-	int h = ROWS * ROW_H, bh = h * ROWS / n < 6 ? 6 : h * ROWS / n, by = LIST_Y + (h - bh) * top / (n - ROWS);
-	nzui_rect(SCR_W - 2, LIST_Y, 2, h, C_FOOT); nzui_rect(SCR_W - 2, by, 2, bh, NZUI_GREY);
 }
 static void fmt_time(char *b, size_t n, double s, int hours)
 {
 	long t = s < 0 ? 0 : (long)s;
 	if (hours) snprintf(b, n, "%ld:%02ld:%02ld", t / 3600, t / 60 % 60, t % 60);
 	else snprintf(b, n, "%02ld:%02ld", t / 60, t % 60);
-}
-static void message(const char *title, const char *l1, const char *l2)
-{
-	struct nzui_event ev; int r;
-	nzui_clear(NZUI_BLACK); title_bar(title, NULL);
-	text(8, 50, NZUI_WHITE, 38, l1);
-	if (l2) text(8, 64, NZUI_GREY, 38, l2);
-	footer("Press a key");
-	plat_present();
-	while ((r = plat_poll(&ev, 500)) >= 0) if (r == 1 && ev.value == 1) break;
 }
 
 /* ---------------- options ---------------- */
@@ -195,58 +117,30 @@ static void opt_change(int o, int d)
 /* returns -1 if the program should leave */
 static int options_screen(void)
 {
-	static int sel; struct nzui_event ev; int r, top = 0;
-	for (;;) {
-		char v[40];
-		if (sel < top) top = sel;
-		if (sel >= top + ROWS) top = sel - ROWS + 1;
-		nzui_clear(NZUI_BLACK); title_bar("Options", NULL);
-		text(4, 14, NZUI_GREY, 39, opt_help(sel));
-		for (int i = 0; i < ROWS && top + i < O_COUNT; i++) {
-			int o = top + i, y = LIST_Y + i * ROW_H, s = o == sel;
-			if (s) nzui_rect(0, y - 1, SCR_W - 3, ROW_H, C_SEL);
-			text(4, y, s ? C_HI : NZUI_WHITE, 22, opt_names[o]);
-			opt_value(o, v, sizeof(v));
-			text(SCR_W - 6 - 8 * (int)strlen(v), y, s ? C_HI : C_DIR, 20, v);
-		}
-		scrollbar(top, O_COUNT);
-		footer("Z/C or Enter:change  Esc:back");
-		plat_present();
-		if ((r = plat_poll(&ev, 5000)) < 0) return -1;
-		if (r != 1 || !ev.value) continue;
-		switch (ev.key) {
-		case KEY_UP: case KEY_F: case KEY_K: sel = sel > 0 ? sel - 1 : O_COUNT - 1; break;
-		case KEY_DOWN: case KEY_X: case KEY_J: sel = sel < O_COUNT - 1 ? sel + 1 : 0; break;
-		case KEY_LEFT: case KEY_Z: opt_change(sel, -1); break;
-		case KEY_RIGHT: case KEY_C: case KEY_ENTER: case KEY_SPACE: opt_change(sel, 1); break;
-		case KEY_ESC: case KEY_BACKSPACE: case KEY_O: case KEY_Q: if (ev.value == 1) { cfg_save(); return 0; } break;
-		}
-	}
+	static int sel; struct nzk_option o[O_COUNT]; int r;
+	for (int k = 0; k < O_COUNT; k++) { o[k].name = opt_names[k]; o[k].help = opt_help(k); o[k].value = opt_value; o[k].change = opt_change; }
+	r = nzk_options("Options", o, O_COUNT, &sel);
+	cfg_save();
+	return r;
 }
 
 static int help_screen(void)
 {
-	static const char *l[] = {
-		"Lists    F/X up/down    Z/C page",
-		"         Enter open     Backspace up",
-		"         Tab Movies/IPTV   O options",
-		"Playing  Z/C seek       F/X volume",
-		"         Space pause    Esc back",
+	static const char *const l[] = {
+		"Lists    F/X up/down   Z/C page",
+		"         \u21B5 open   \u232B folder above",
+		"         \u21E5 Movies/IPTV   O options",
+		"Playing  Z/C seek      F/X volume",
+		"         \u2423 pause       \u238B back",
 		"         A picture shape   M mute",
 		"         N/P next/previous  I details",
 		"         T sound track  S subtitles",
 		"         J/K sound earlier/later",
 		"         1-9 jump to 10%-90%",
-		"         Enter show/hide the bar",
+		"         \u21B5 show/hide the bar",
 		"Arrow keys (Fn) work like F/X/Z/C.",
 	};
-	struct nzui_event ev; int r;
-	nzui_clear(NZUI_BLACK); title_bar("Keys", "v" NZP_VERSION);
-	for (unsigned i = 0; i < sizeof(l) / sizeof(l[0]); i++) text(4, 16 + (int)i * 11, i < 3 || i == 11 ? NZUI_WHITE : NZUI_RGB(200, 200, 200), 39, l[i]);
-	footer("Press a key");
-	plat_present();
-	while ((r = plat_poll(&ev, 1000)) >= 0) if (r == 1 && ev.value == 1) return 0;
-	return -1;
+	return nzk_help("Keys", "v" NZP_VERSION, l, (int)(sizeof(l) / sizeof(l[0])));
 }
 
 /* ---------------- playback ---------------- */
@@ -254,46 +148,51 @@ enum { PLAY_BACK, PLAY_NEXT, PLAY_PREV, PLAY_QUIT };
 
 static void draw_icon(int x, int y, enum pl_state st)
 {
-	if (st == PL_PAUSED) { nzui_rect(x, y, 3, 8, NZUI_WHITE); nzui_rect(x + 5, y, 3, 8, NZUI_WHITE); }
-	else if (st == PL_PLAYING) for (int i = 0; i < 4; i++) nzui_rect(x + i * 2, y + i, 2, 8 - i * 2, NZUI_WHITE);
-	else nzui_rect(x + 1, y + 1, 6, 6, C_HI);
+	const int h = nzui_ch;                  /* the icon is one text cell */
+	if (st == PL_PAUSED) { nzui_rect(x, y, h * 3 / 8, h, NZK_TEXT); nzui_rect(x + h * 5 / 8, y, h * 3 / 8, h, NZK_TEXT); }
+	else if (st == PL_PLAYING) for (int i = 0; i < h / 2; i++) nzui_rect(x + i * 2, y + i, 2, h - i * 2, NZK_TEXT);
+	else nzui_rect(x + 1, y + 1, h - 2, h - 2, NZK_HI);
 }
 
 static void draw_osd(const char *title, enum pl_state st, const struct pl_info *in, double pos, double dur, double live_since, int reconnects)
 {
-	char a[24], b[24];
-	dim(0, SCR_H - 30, SCR_W, 30);
-	draw_icon(4, SCR_H - 27, st);
-	text_scroll(18, SCR_H - 27, NZUI_WHITE, 37, title, 1);
+	char a[24], b[24]; const uint16_t track = NZUI_RGB(70, 70, 70);
+	dim(0, nzui_h - OSD_H, nzui_w, OSD_H);
+	draw_icon(4, OSD_Y1, st);
+	nzk_text_scroll(4 + nzui_cw + 6, OSD_Y1, NZK_TEXT, NZK_COLS - 3, title, 1);
 	if (dur > 0) {
 		int hours = dur >= 3600, x0, x1, fill;
 		fmt_time(a, sizeof(a), pos, hours); fmt_time(b, sizeof(b), dur, hours);
-		x0 = 4 + 8 * (int)strlen(a) + 6; x1 = SCR_W - 4 - 8 * (int)strlen(b) - 6;
-		nzui_text(4, SCR_H - 13, NZUI_WHITE, "%s", a); nzui_text(x1 + 6, SCR_H - 13, NZUI_WHITE, "%s", b);
-		nzui_rect(x0, SCR_H - 11, x1 - x0, 4, NZUI_RGB(70, 70, 70));
+		x0 = 4 + nzui_cw * nzui_cells(a) + 6; x1 = nzui_w - 4 - nzui_cw * nzui_cells(b) - 6;
+		nzk_text(4, OSD_Y2, NZK_TEXT, NZK_COLS, a); nzk_text(x1 + 6, OSD_Y2, NZK_TEXT, NZK_COLS, b);
+		nzui_rect(x0, OSD_Y2 + 2, x1 - x0, 4, track);
 		fill = (int)((x1 - x0) * (pos / dur)); if (fill > x1 - x0) fill = x1 - x0;
-		nzui_rect(x0, SCR_H - 11, fill, 4, C_HI); nzui_rect(x0 + fill - 1, SCR_H - 13, 3, 8, NZUI_WHITE);
+		nzui_rect(x0, OSD_Y2 + 2, fill, 4, NZK_HI); nzui_rect(x0 + fill - 1, OSD_Y2, 3, nzui_ch, NZK_TEXT);
 	} else {
-		int bw = 80, x0 = SCR_W - 4 - bw, fill;
-		nzui_rect(4, SCR_H - 14, 36, 10, C_RED); nzui_text(6, SCR_H - 13, NZUI_WHITE, "LIVE");
+		int bw = 10 * nzui_cw, x0 = nzui_w - 4 - bw, lw = 4 * nzui_cw + 4, tx = 4 + lw + 6, fill;
+		nzui_rect(4, OSD_Y2 - 1, lw, nzui_ch + 2, NZK_RED); nzk_text(6, OSD_Y2, NZK_TEXT, 4, "LIVE");
 		fmt_time(a, sizeof(a), now_s() - live_since, now_s() - live_since >= 3600);
-		nzui_text(46, SCR_H - 13, NZUI_WHITE, "%s", a);
-		if (reconnects) nzui_text(46 + 8 * ((int)strlen(a) + 1), SCR_H - 13, NZUI_GREY, "r%d", reconnects);
+		nzk_text(tx, OSD_Y2, NZK_TEXT, NZK_COLS, a);
+		if (reconnects) nzui_text(tx + nzui_cw * (nzui_cells(a) + 1), OSD_Y2, NZK_MUTED, "r%d", reconnects);
 		if (in->net && in->buffer_need > 0) {      /* how full the stream buffer is */
 			double f = in->buffered / in->buffer_need; if (f > 1) f = 1;
 			fill = (int)(bw * f);
-			nzui_text(x0 - 8 * 9, SCR_H - 13, NZUI_GREY, "buf %3.1fs", in->buffered > 99 ? 99.0 : in->buffered);
-			nzui_rect(x0, SCR_H - 11, bw, 4, NZUI_RGB(70, 70, 70)); nzui_rect(x0, SCR_H - 11, fill, 4, f < 0.3 ? C_RED : C_GREEN);
+			nzui_text(x0 - nzui_cw * 9, OSD_Y2, NZK_MUTED, "buf %3.1fs", in->buffered > 99 ? 99.0 : in->buffered);
+			nzui_rect(x0, OSD_Y2 + 2, bw, 4, track); nzui_rect(x0, OSD_Y2 + 2, fill, 4, f < 0.3 ? NZK_RED : NZK_GREEN);
 		}
 	}
 }
 
+/* a box in the middle of the picture: one or two centred lines of at most 28 cells */
 static void draw_box(const char *l1, const char *l2)
 {
-	int w = 8 * 30, x = (SCR_W - w) / 2, y = 60;
-	dim(x, y, w, l2 ? 36 : 24);
-	text(x + (w - 8 * (int)(strlen(l1) > 28 ? 28 : strlen(l1))) / 2, y + 8, NZUI_WHITE, 28, l1);
-	if (l2) text(x + (w - 8 * (int)(strlen(l2) > 28 ? 28 : strlen(l2))) / 2, y + 20, NZUI_GREY, 28, l2);
+	const int maxc = 28; int w = (maxc + 2) * nzui_cw, h = l2 ? 3 * nzui_ch + 12 : 2 * nzui_ch + 8, x = (nzui_w - w) / 2, y = (nzui_h - h) / 2 - nzui_ch;
+	int c1 = nzui_cells(l1), c2 = l2 ? nzui_cells(l2) : 0;
+	dim(x, y, w, h);
+	if (c1 > maxc) c1 = maxc;
+	if (c2 > maxc) c2 = maxc;
+	nzk_text_scroll(x + (w - nzui_cw * c1) / 2, y + nzui_ch, NZK_TEXT, maxc, l1, 0);
+	if (l2) nzk_text_scroll(x + (w - nzui_cw * c2) / 2, y + 2 * nzui_ch + 4, NZK_MUTED, maxc, l2, 0);
 }
 
 static void draw_info(const struct pl_info *in)
@@ -309,21 +208,21 @@ static void draw_info(const struct pl_info *in)
 		last_shown = in->shown; last_dec = in->decoded; last_t = t;
 		plat_present_stats(&pres_avg, &pres_max); gap_show = gap_max * 1000; gap_max = 0;
 	}
-	dim(0, 0, 8 * 35, 6 + 9 * 7);
+	dim(0, 0, 35 * nzui_cw, 6 + INFO_LH * 7);
 	if (in->has_video) {
-		if (in->v_kbps >= 1000) nzui_text(4, y, NZUI_WHITE, "%s %dx%d %.4g fps %.1f Mb/s", in->vcodec, in->w, in->h, in->fps, in->v_kbps / 1000);
-		else if (in->v_kbps > 0) nzui_text(4, y, NZUI_WHITE, "%s %dx%d %.4g fps %.0f kb/s", in->vcodec, in->w, in->h, in->fps, in->v_kbps);
-		else nzui_text(4, y, NZUI_WHITE, "%s %dx%d %.4g fps", in->vcodec, in->w, in->h, in->fps);
-		y += 9;
+		if (in->v_kbps >= 1000) nzui_text(4, y, NZK_TEXT, "%s %dx%d %.4g fps %.1f Mb/s", in->vcodec, in->w, in->h, in->fps, in->v_kbps / 1000);
+		else if (in->v_kbps > 0) nzui_text(4, y, NZK_TEXT, "%s %dx%d %.4g fps %.0f kb/s", in->vcodec, in->w, in->h, in->fps, in->v_kbps);
+		else nzui_text(4, y, NZK_TEXT, "%s %dx%d %.4g fps", in->vcodec, in->w, in->h, in->fps);
+		y += INFO_LH;
 	}
-	if (in->has_audio) nzui_text(4, y, NZUI_WHITE, "%s %d Hz %d ch  out:%s", in->acodec, in->rate, in->channels, in->sink), y += 9;
+	if (in->has_audio) nzui_text(4, y, NZK_TEXT, "%s %d Hz %d ch  out:%s", in->acodec, in->rate, in->channels, in->sink), y += INFO_LH;
 	if (in->has_video) {
-		nzui_text(4, y, NZUI_WHITE, "shown %.0f/s decoded %.0f/s", fps_out, fps_dec), y += 9;
-		nzui_text(4, y, in->dropped ? C_HI : NZUI_WHITE, "skipped: late %lu, screen %lu", in->dropped_late, in->dropped_disp), y += 9;
-		nzui_text(4, y, NZUI_WHITE, "decoding: %s", in->hw ? "GPU (and scaling)" : lv[in->level > 4 ? 4 : in->level]), y += 9;
-		nzui_text(4, y, NZUI_WHITE, "draw %.1f/%.1f ms  loop %.0f ms", pres_avg, pres_max, gap_show), y += 9;
+		nzui_text(4, y, NZK_TEXT, "shown %.0f/s decoded %.0f/s", fps_out, fps_dec), y += INFO_LH;
+		nzui_text(4, y, in->dropped ? NZK_HI : NZK_TEXT, "skipped: late %lu, screen %lu", in->dropped_late, in->dropped_disp), y += INFO_LH;
+		nzui_text(4, y, NZK_TEXT, "decoding: %s", in->hw ? "GPU (and scaling)" : lv[in->level > 4 ? 4 : in->level]), y += INFO_LH;
+		nzui_text(4, y, NZK_TEXT, "draw %.1f/%.1f ms  loop %.0f ms", pres_avg, pres_max, gap_show), y += INFO_LH;
 	}
-	nzui_text(4, y, NZUI_WHITE, "buffer %.1f s  screen:%s", in->buffered, plat_output());
+	nzui_text(4, y, NZK_TEXT, "buffer %.1f s  screen:%s", in->buffered, plat_output());
 }
 
 /* Play one item.  local_path is set for a file of the user (resume applies). */
@@ -332,7 +231,7 @@ static int play(const char *url, const char *title, const char *ua, const char *
 	static uint16_t vframe[SCR_W * SCR_H];
 	struct nzui_event ev; struct pl_info in; enum pl_state st;
 	double osd_until, toast_until = 0, last_draw = 0, opened_at = 0, live_since = now_s(), retry_at = 0, start = 0;
-	char toast[40] = ""; int result = PLAY_BACK, muted_vol = -1, osd_pinned = 0, reconnects = 0, played = 0, fails = 0, wait = 20, resumed = 0;
+	char toast[80] = ""; int result = PLAY_BACK, muted_vol = -1, osd_pinned = 0, reconnects = 0, played = 0, fails = 0, wait = 20, resumed = 0;
 
 	if (local_path && cfg.resume) start = resume_get(local_path);
 	memset(vframe, 0, sizeof(vframe));
@@ -358,7 +257,7 @@ static int play(const char *url, const char *title, const char *ua, const char *
 		if ((st == PL_ERROR || st == PL_ENDED) && !retry_at) {
 			int live = st == PL_ERROR ? is_url(url) && !local_path : in.live && in.net;
 			if (live && cfg.reconnect && fails < (played ? 5 : 1)) { fails++; retry_at = t + 1.5; }
-			else if (st == PL_ERROR) { char e[160]; snprintf(e, sizeof(e), "%s", pl_error()); pl_close(); plat_allow_idle(1); message("Cannot play", title, e); return PLAY_BACK; }
+			else if (st == PL_ERROR) { char e[160]; snprintf(e, sizeof(e), "%s", pl_error()); pl_close(); plat_allow_idle(1); nzk_message("Cannot play", title, e); return PLAY_BACK; }
 			else { if (local_path) resume_set(local_path, 0); result = PLAY_BACK; break; }
 		}
 		if (retry_at && t >= retry_at) { retry_at = 0; opened_at = 0; reconnects++; pl_close(); pl_open(url, ua, ref, 0); continue; }
@@ -367,14 +266,14 @@ static int play(const char *url, const char *title, const char *ua, const char *
 		if (changed || t - last_draw > 0.2 || pl_sub_due()) {
 			int bar = osd_pinned || t < osd_until || st != PL_PLAYING || !in.has_video;
 			memcpy(nzui_fb, vframe, sizeof(vframe));
-			pl_sub_draw(nzui_fb, bar && in.has_video ? 30 : 0);   /* above the bar while it is shown */
+			pl_sub_draw(nzui_fb, bar && in.has_video ? OSD_H : 0);   /* above the bar while it is shown */
 			if (!in.has_video && in.has_audio && st != PL_OPENING && st != PL_ERROR) {
 				nzui_clear(NZUI_BLACK);
 				for (int i = 0; i < 5; i++) {      /* a few bars so the screen is not empty */
 					int h = 8 + (int)((i * 37 + (long)(t * 6) * (i + 3)) % 30) * (st == PL_PLAYING);
-					nzui_rect(130 + i * 13, 90 - h, 9, h, C_BAR);
+					nzui_rect(nzui_w / 2 - 30 + i * 13, nzui_h / 2 + 5 - h, 9, h, NZK_BAR);
 				}
-				text(SCR_W / 2 - 8 * 5, 100, NZUI_GREY, 12, "Sound only");
+				nzk_text((nzui_w - nzui_cw * nzui_cells("Sound only")) / 2, nzui_h / 2 + 15, NZK_MUTED, NZK_COLS, "Sound only");
 			}
 			if (retry_at) draw_box(played ? "Stream stopped" : "No answer yet", played ? "Reconnecting..." : "Trying once more...");
 			else if (st == PL_OPENING) draw_box("Opening...", "Esc: cancel");
@@ -384,7 +283,12 @@ static int play(const char *url, const char *title, const char *ua, const char *
 				draw_box(b, NULL);
 			}
 			if (cfg.show_info && st != PL_OPENING) draw_info(&in);
-			if (t < toast_until) { int w = 8 * (int)strlen(toast) + 8; dim(SCR_W - w - 2, cfg.show_info ? 72 : 2, w, 12); text(SCR_W - w + 2, cfg.show_info ? 74 : 4, C_HI, 39, toast); }
+			if (t < toast_until) {             /* at the top right, under the technical overlay if it is shown */
+				int c = nzui_cells(toast), w, ty = cfg.show_info ? 9 + INFO_LH * 7 : 2;
+				if (c > NZK_COLS - 1) c = NZK_COLS - 1;
+				w = nzui_cw * c + 8;
+				dim(nzui_w - w - 2, ty, w, nzui_ch + 4); nzk_text(nzui_w - w + 2, ty + 2, NZK_HI, c, toast);
+			}
 			if (bar) draw_osd(title, retry_at ? PL_BUFFERING : st, &in, pos, dur, live_since, reconnects);
 			plat_present();
 			last_draw = t;
@@ -451,58 +355,51 @@ leave:
 /* ---------------- channel list ---------------- */
 static int channels_screen(const char *path)
 {
-	struct m3u m; struct nzui_event ev; int r, *view, nview = 0, group = -1 /* -1 group list, -2 all, >=0 one group */, gsel = 0, sel = 0, top = 0;
+	struct m3u m; struct nzui_event ev; int r, *view, nview = 0, group = -1 /* -1 group list, -2 all, >=0 one group */;
+	struct nzk_list gl = {0}, cl = {0}; const int rows = NZK_ROWS;
 	const char *base = strrchr(path, '/'); base = base ? base + 1 : path;
 	r = m3u_load(path, &m);
 	if (r == 1) { r = play(path, base, NULL, NULL, NULL); return r == PLAY_QUIT ? -1 : 0; }   /* one HLS stream */
-	if (r < 0 || !m.n) { m3u_free(&m); message("IPTV", base, r < 0 ? "The file cannot be read." : "No channels found in this file."); return 0; }
+	if (r < 0 || !m.n) { m3u_free(&m); nzk_message("Channels", base, r < 0 ? "The file cannot be read." : "No channels found in this file."); return 0; }
 	if (!(view = malloc((size_t)m.n * sizeof(int)))) { m3u_free(&m); return 0; }
 	if (m.ngroups < 2) group = -2;
 	for (;;) {
-		int n, in_groups = group == -1, *cur = in_groups ? &gsel : &sel; char hdr[80];
-		if (in_groups) n = m.ngroups + 1;
+		int in_groups = group == -1; struct nzk_list *l = in_groups ? &gl : &cl; char hdr[300];
+		if (in_groups) l->n = m.ngroups + 1;
 		else {
 			nview = 0;
 			for (int i = 0; i < m.n; i++) if (group == -2 || (m.c[i].group && !strcmp(m.c[i].group, m.groups[group]))) view[nview++] = i;
-			n = nview;
+			l->n = nview;
 		}
-		if (*cur >= n) *cur = n ? n - 1 : 0;
-		if (*cur < top) top = *cur;
-		if (*cur >= top + ROWS) top = *cur - ROWS + 1;
-		ui_scrolling = 0;
-		nzui_clear(NZUI_BLACK); title_bar(base, NULL);
-		if (in_groups) snprintf(hdr, sizeof(hdr), "%d groups, %d channels", m.ngroups, m.n);
-		else snprintf(hdr, sizeof(hdr), "%.28s (%d)", group == -2 ? "All channels" : m.groups[group], n);
-		text(4, 14, NZUI_GREY, 39, hdr);
-		for (int i = 0; i < ROWS && top + i < n; i++) {
-			int k = top + i, y = LIST_Y + i * ROW_H, s = k == *cur; char num[16];
-			if (s) nzui_rect(0, y - 1, SCR_W - 3, ROW_H, C_SEL);
-			if (in_groups) text_scroll(4, y, s ? C_HI : C_DIR, 38, k == 0 ? "All channels" : m.groups[k - 1], s);
-			else {
-				snprintf(num, sizeof(num), "%4d", k + 1);
-				nzui_text(0, y, NZUI_GREY, "%s", num);
-				text_scroll(38, y, s ? C_HI : NZUI_WHITE, 34, m.c[view[k]].name, s);
-			}
+		nzk_list_fit(l, rows);
+		nzk_begin(); nzk_title("Channels", NULL);
+		if (in_groups) snprintf(hdr, sizeof(hdr), "%s: %d groups, %d channels", base, m.ngroups, m.n);
+		else snprintf(hdr, sizeof(hdr), "%s (%d)", group == -2 ? "All channels" : m.groups[group], l->n);
+		nzk_subline(hdr, 0);
+		for (int i = 0; i < rows && l->top + i < l->n; i++) {
+			int k = l->top + i, y = NZK_LIST_Y + i * NZK_ROW_H, s = k == l->sel; char num[16];
+			if (in_groups) nzk_row(0, y, nzui_w, s, NZK_LINK, "/", k == 0 ? "All channels" : m.groups[k - 1], NULL);
+			else { snprintf(num, sizeof(num), "%d", k + 1); nzk_row(0, y, nzui_w, s, NZK_TEXT, NULL, m.c[view[k]].name, num); }
 		}
-		scrollbar(top, n);
-		footer(in_groups ? "Enter:open  Esc:back" : "Enter:play  Esc:back  Z/C:page");
-		plat_present();
-		if ((r = plat_poll(&ev, ui_scrolling ? 250 : 5000)) < 0) { free(view); m3u_free(&m); return -1; }
+		nzk_scrollbar(nzui_w - 2, NZK_LIST_Y - 1, rows * NZK_ROW_H, l->top, l->n, rows);
+		nzk_footer(in_groups ? "\u21B5:open  \u238B:back  O:options  H:keys" : "\u21B5:play  \u238B:back  O:options  H:keys");
+		nzk_end();
+		if ((r = nzk_wait(&ev, nzk_timeout())) < 0) { free(view); m3u_free(&m); return -1; }
 		if (r != 1 || !ev.value) continue;
-		if (nav_key(ev.key)) { nav_move(nav_key(ev.key), cur, n); continue; }
+		if (nzk_nav(ev.key)) { nzk_list_move(l, nzk_nav(ev.key), rows); continue; }
 		if (ev.value != 1) continue;
-		if (ev.key == KEY_ENTER && n) {
-			if (in_groups) { group = gsel == 0 ? -2 : gsel - 1; sel = 0; top = 0; }
+		if (ev.key == KEY_ENTER && l->n) {
+			if (in_groups) { group = gl.sel == 0 ? -2 : gl.sel - 1; cl.sel = cl.top = 0; }
 			else for (;;) {                      /* N / P during playback move through the list shown */
-				struct chan *c = &m.c[view[sel]];
+				struct chan *c = &m.c[view[cl.sel]];
 				r = play(c->url, c->name, c->ua, c->ref, NULL);
 				if (r == PLAY_QUIT) { free(view); m3u_free(&m); return -1; }
-				if (r == PLAY_NEXT) sel = (sel + 1) % nview;
-				else if (r == PLAY_PREV) sel = (sel + nview - 1) % nview;
+				if (r == PLAY_NEXT) cl.sel = (cl.sel + 1) % nview;
+				else if (r == PLAY_PREV) cl.sel = (cl.sel + nview - 1) % nview;
 				else break;
 			}
 		} else if (ev.key == KEY_ESC || ev.key == KEY_BACKSPACE) {
-			if (!in_groups && m.ngroups >= 2) { group = -1; top = 0; }
+			if (!in_groups && m.ngroups >= 2) group = -1;
 			else break;
 		} else if (ev.key == KEY_O) { if (options_screen() < 0) { free(view); m3u_free(&m); return -1; } }
 		else if (ev.key == KEY_H) { if (help_screen() < 0) { free(view); m3u_free(&m); return -1; } }
@@ -513,7 +410,7 @@ static int channels_screen(const char *path)
 
 /* ---------------- file selector ---------------- */
 struct ent { char *name; int dir; long long size; };
-static struct browser { char dir[512]; struct ent *e; int n, sel, top; } br[2];
+static struct browser { char dir[512]; struct ent *e; struct nzk_list l; } br[2];   /* l.n: entries */
 static int mode;                             /* 0 movies, 1 IPTV */
 
 static int has_ext(const char *name, const char *list)
@@ -540,7 +437,7 @@ static int ent_cmp(const void *a, const void *b)
 	if (x->dir != y->dir) return y->dir - x->dir;
 	return strcasecmp(x->name, y->name);
 }
-static void br_free(struct browser *b) { for (int i = 0; i < b->n; i++) free(b->e[i].name); free(b->e); b->e = NULL; b->n = 0; }
+static void br_free(struct browser *b) { for (int i = 0; i < b->l.n; i++) free(b->e[i].name); free(b->e); b->e = NULL; b->l.n = 0; }
 
 static void br_scan(struct browser *b, int m, const char *select)
 {
@@ -554,14 +451,14 @@ static void br_scan(struct browser *b, int m, const char *select)
 		if (stat(p, &st)) continue;
 		e.dir = S_ISDIR(st.st_mode); e.size = st.st_size;
 		if (!e.dir && (!S_ISREG(st.st_mode) || !wanted(de->d_name, m))) continue;
-		if (b->n == alloc) { struct ent *ne = realloc(b->e, (size_t)(alloc = alloc ? alloc * 2 : 64) * sizeof(*ne)); if (!ne) break; b->e = ne; }
+		if (b->l.n == alloc) { struct ent *ne = realloc(b->e, (size_t)(alloc = alloc ? alloc * 2 : 64) * sizeof(*ne)); if (!ne) break; b->e = ne; }
 		if (!(e.name = strdup(de->d_name))) break;
-		b->e[b->n++] = e;
+		b->e[b->l.n++] = e;
 	}
 	if (d) closedir(d);
-	if (b->n) qsort(b->e, (size_t)b->n, sizeof(b->e[0]), ent_cmp);
-	b->sel = b->top = 0;
-	for (int i = 0; select && i < b->n; i++) if (!strcmp(b->e[i].name, select)) b->sel = i;
+	if (b->l.n) qsort(b->e, (size_t)b->l.n, sizeof(b->e[0]), ent_cmp);
+	b->l.sel = b->l.top = 0;
+	for (int i = 0; select && i < b->l.n; i++) if (!strcmp(b->e[i].name, select)) b->l.sel = i;
 }
 
 static void br_up(struct browser *b, int m)
@@ -580,45 +477,35 @@ static void fmt_size(char *o, size_t n, long long s)
 	else snprintf(o, n, "%lldK", (s + 1023) >> 10);
 }
 
-static void draw_browser(double quit_hint_until)
+static const char *const tab_names[] = { "Movies", "IPTV" };
+static void draw_browser(void)
 {
-	struct browser *b = &br[mode]; char p[600]; int n;
-	ui_scrolling = 0;
-	nzui_clear(NZUI_BLACK);
-	nzui_rect(0, 0, SCR_W, 12, C_BAR);
-	{   /* two tabs */
-		time_t t = time(NULL); struct tm *tm = localtime(&t);
-		nzui_rect(mode ? 62 : 2, 1, mode ? 44 : 56, 10, NZUI_BLACK);
-		nzui_text(6, 2, mode ? NZUI_RGB(170, 190, 230) : C_HI, "Movies"); nzui_text(68, 2, mode ? C_HI : NZUI_RGB(170, 190, 230), "IPTV");
-		nzui_text(SCR_W - 8 * 5 - 4, 2, NZUI_WHITE, "%02d:%02d", tm->tm_hour, tm->tm_min);
+	struct browser *b = &br[mode]; const int y0 = NZK_LIST_Y + NZK_TABS_H, rows = NZK_ROWS - 1;
+	int n = nzui_cells(b->dir), cols = NZK_COLS - 1;
+	nzk_list_fit(&b->l, rows);
+	nzk_begin();
+	nzk_title("Media Player", NULL);
+	nzk_tabrow(tab_names, 2, mode);
+	/* the folder: the path line under the tab row, its end if it is long */
+	nzk_text(4, NZK_SUB_Y + NZK_TABS_H, NZK_MUTED, cols, n > cols ? nzui_skip_cells(b->dir, n - cols) : b->dir);
+	for (int i = 0; i < rows && b->l.top + i < b->l.n; i++) {
+		struct ent *e = &b->e[b->l.top + i]; int y = y0 + i * NZK_ROW_H, s = b->l.top + i == b->l.sel; char sz[12] = "";
+		if (e->dir) nzk_row(0, y, nzui_w, s, NZK_LINK, "/", e->name, NULL);
+		else { fmt_size(sz, sizeof(sz), e->size); nzk_row(0, y, nzui_w, s, NZK_TEXT, NULL, e->name, sz); }
 	}
-	text_ascii(p, sizeof(p), b->dir); n = (int)strlen(p);
-	text(4, 14, NZUI_GREY, 39, n > 39 ? p + n - 39 : p);
-	if (b->sel < b->top) b->top = b->sel;
-	if (b->sel >= b->top + ROWS) b->top = b->sel - ROWS + 1;
-	for (int i = 0; i < ROWS && b->top + i < b->n; i++) {
-		struct ent *e = &b->e[b->top + i]; int y = LIST_Y + i * ROW_H, s = b->top + i == b->sel; char sz[12] = "";
-		if (s) nzui_rect(0, y - 1, SCR_W - 3, ROW_H, C_SEL);
-		if (e->dir) { nzui_text(4, y, C_DIR, "/"); text_scroll(12, y, s ? C_HI : C_DIR, 37, e->name, s); }
-		else {
-			fmt_size(sz, sizeof(sz), e->size);
-			text_scroll(4, y, s ? C_HI : NZUI_WHITE, 38 - (int)strlen(sz) - 1, e->name, s);
-			nzui_text(SCR_W - 6 - 8 * (int)strlen(sz), y, NZUI_GREY, "%s", sz);
-		}
+	if (!b->l.n) {
+		nzk_text(8, y0 + 2 * NZK_ROW_H, NZK_MUTED, NZK_COLS - 2, mode ? "No .m3u channel lists in this folder." : "No movies in this folder.");
+		nzk_text(8, y0 + 4 * NZK_ROW_H, NZK_MUTED, NZK_COLS - 2, "Copy files here, e.g. with scp, or");
+		nzk_text(8, y0 + 5 * NZK_ROW_H, NZK_MUTED, NZK_COLS - 2, "press \u232B for the folder above.");
 	}
-	if (!b->n) {
-		text(8, 50, NZUI_GREY, 38, mode ? "No .m3u channel lists in this folder." : "No movies in this folder.");
-		text(8, 64, NZUI_GREY, 38, "Copy files here, e.g. with scp, or");
-		text(8, 76, NZUI_GREY, 38, "press Backspace for the folder above.");
-	}
-	scrollbar(b->top, b->n);
-	footer(now_s() < quit_hint_until ? "Press Esc again to leave" : mode ? "Enter:open Tab:Movies O:options H:keys" : "Enter:play Tab:IPTV O:options H:keys");
-	plat_present();
+	nzk_scrollbar(nzui_w - 2, y0 - 1, rows * NZK_ROW_H, b->l.top, b->l.n, rows);
+	nzk_footer(mode ? "\u21B5:open  \u21E5:next  O:options  H:keys" : "\u21B5:play  \u21E5:next  O:options  H:keys");
+	nzk_end();
 }
 
 int main(int argc, char **argv)
 {
-	struct nzui_event ev; int r; double quit_hint = 0; const char *home = getenv("HOME");
+	struct nzui_event ev; int r; const char *home = getenv("HOME");
 	if (argc > 1 && (!strcmp(argv[1], "--version") || !strcmp(argv[1], "-V"))) { printf("nz-player %s\n", NZP_VERSION); return 0; }
 	cfg_load();
 	{   /* a file named "debug" in the settings folder turns on extra lines in the log */
@@ -645,36 +532,34 @@ int main(int argc, char **argv)
 	br_scan(&br[0], 0, NULL); br_scan(&br[1], 1, NULL);
 	for (;;) {
 		struct browser *b = &br[mode];
-		draw_browser(quit_hint);
-		if ((r = plat_poll(&ev, ui_scrolling ? 250 : now_s() < quit_hint ? 2600 : 5000)) < 0) break;
+		draw_browser();
+		if ((r = nzk_wait(&ev, nzk_timeout())) < 0) break;
 		if (r != 1 || !ev.value) continue;
-		if (ev.key != KEY_ESC) quit_hint = 0;
-		if (nav_key(ev.key)) { if (b->n) nav_move(nav_key(ev.key), &b->sel, b->n); continue; }
+		if (nzk_nav(ev.key)) { nzk_list_move(&b->l, nzk_nav(ev.key), NZK_ROWS - 1); continue; }
 		if (ev.value != 1) continue;
+		if (nzk_leave(ev.key)) break;            /* Q, or Esc twice */
 		if (ev.key == KEY_TAB) mode = !mode;
 		else if (ev.key == KEY_BACKSPACE) br_up(b, mode);
-		else if (ev.key == KEY_R) { char *keep = b->n ? strdup(b->e[b->sel].name) : NULL; br_scan(b, mode, keep); free(keep); }
+		else if (ev.key == KEY_R) { char *keep = b->l.n ? strdup(b->e[b->l.sel].name) : NULL; br_scan(b, mode, keep); free(keep); }
 		else if (ev.key == KEY_O) { if (options_screen() < 0) break; }
 		else if (ev.key == KEY_H) { if (help_screen() < 0) break; }
-		else if (ev.key == KEY_Q) break;
-		else if (ev.key == KEY_ESC) { if (now_s() < quit_hint) break; quit_hint = now_s() + 2.5; }
-		else if (ev.key == KEY_ENTER && b->n) {
-			struct ent *e = &b->e[b->sel]; char p[1024];
+		else if (ev.key == KEY_ENTER && b->l.n) {
+			struct ent *e = &b->e[b->l.sel]; char p[1024];
 			snprintf(p, sizeof(p), "%s%s%s", b->dir, strcmp(b->dir, "/") ? "/" : "", e->name);
 			if (e->dir) { snprintf(b->dir, sizeof(b->dir), "%s", p); br_scan(b, mode, NULL); }
 			else {
 				snprintf(cfg.dir[mode], sizeof(cfg.dir[mode]), "%s", b->dir);
 				if (mode) { if (channels_screen(p) < 0) break; }
 				else for (;;) {                  /* N / P during playback: the next / previous file of the folder */
-					int k = b->sel, res;
-					e = &b->e[b->sel];
+					int k = b->l.sel, res;
+					e = &b->e[b->l.sel];
 					snprintf(p, sizeof(p), "%s%s%s", b->dir, strcmp(b->dir, "/") ? "/" : "", e->name);
 					res = play(p, e->name, NULL, NULL, p);
 					if (res == PLAY_QUIT) goto out;
 					if (res != PLAY_NEXT && res != PLAY_PREV) break;
-					do k = (k + (res == PLAY_NEXT ? 1 : b->n - 1)) % b->n; while (b->e[k].dir && k != b->sel);
-					if (k == b->sel) break;
-					b->sel = k;
+					do k = (k + (res == PLAY_NEXT ? 1 : b->l.n - 1)) % b->l.n; while (b->e[k].dir && k != b->l.sel);
+					if (k == b->l.sel) break;
+					b->l.sel = k;
 				}
 				cfg_save();
 			}

@@ -70,7 +70,14 @@ The player opens with a file selector. **Tab** switches between its two modes:
 | | O | options (playback pauses meanwhile) |
 
 F, X, Z and C carry the arrow legends on the Cardputer keyboard and work without Fn, as in
-the NimbleZero launcher.
+the NimbleZero launcher. Since 0.3.11 a list stops at its first and last entry (it used to
+wrap around), as everywhere in NimbleZero.
+
+The screens follow the NimbleZero style guide (`STYLE.md` of the
+[NimbleZero SDK](https://github.com/djkaos81/NimbleZero-SDK)) and are drawn with its kit
+(`nzui/nzui_kit.h`): title bar with Bluetooth, Wi-Fi, battery and clock; Movies and IPTV
+as a row of tabs under it; the help for the selected setting above the footer; key
+symbols in the footers; UTF-8 text in the system font.
 
 ### Options
 
@@ -118,8 +125,9 @@ Also understood: `#EXTGRP:`, `#EXTVLCOPT:http-referrer=`, and
 `url|User-Agent=...&Referer=...`. An entry that is not a URL is a file name relative to
 the list, so a list of local files works too. A `.m3u8` file that describes a single HLS
 stream is played directly. Streams: anything the image's FFmpeg reads - MPEG-TS over HTTP,
-HLS, HTTP(S) files, RTMP, UDP/RTP. Names are shown in ASCII (accents are dropped; other
-scripts appear as `?`: the built-in font has no more).
+HLS, HTTP(S) files, RTMP, UDP/RTP. Names are shown in the system font of NimbleZero (Latin
+with accents, Greek, Cyrillic, Chinese, Japanese, Korean); on an image without that font
+file, only ASCII is drawn and other characters appear as `?`.
 
 ## GPU decoding (0.2.0)
 
@@ -217,7 +225,9 @@ options apply to the software decoder only.
   and `pl_refresh()` for the user interface to fetch the picture that is due.
 - `src/hwdec.c` - H.264 decoding and scaling on the GPU (see above); `src/yuv565.c` - the
   small picture to RGB565 with dithering.
-- `src/plat.c` - screen and keys through `nzui.h`; on the device each finished picture goes
+- `nzui/` - a copy of the SDK's `nzui/` (the commit is in `nzui/SDK-VERSION`); update it
+  from the SDK, not here. `src/main.c` builds its screens with `nzui_kit.h`.
+- `src/plat.c` - screen and keys through `nzui.h`, and the kit's output and key hooks; on the device each finished picture goes
   to the panel's DRM device with one DIRTYFB call (the tear-free path of NimbleZero v0.1.0,
   as in nz-doom), with `/dev/fb0` as fallback.
 - `src/audio.c` - sound through the sound service (libpulse-simple, loaded at run time),

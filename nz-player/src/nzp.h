@@ -4,9 +4,9 @@
 #define NZP_H
 #include <stddef.h>
 #include <stdint.h>
-#include "nzui.h"
+#include "nzui_kit.h"   /* nzui.h and the shared look of NimbleZero apps (SDK) */
 
-#define NZP_VERSION "0.3.10"
+#define NZP_VERSION "0.3.11"
 #define SCR_W 320
 #define SCR_H 170
 
@@ -42,7 +42,6 @@ void plat_present_stats(double *avg_ms, double *max_ms); /* since the last call 
 int  plat_poll(struct nzui_event *ev, int timeout_ms);  /* 1 key, 0 nothing, -1 leave */
 const char *plat_output(void);
 void plat_allow_idle(int ok);                            /* may the screen switch off when no key is pressed? */
-extern int ui_scrolling;                                /* a too-long name is moving: redraw often */
 
 /* ---------------- sound output (audio.c) ---------------- */
 int    aout_open(int rate, int channels);               /* signed 16 bit; never fails: falls back to "none" */
@@ -57,7 +56,6 @@ struct chan { char *name, *group, *url, *ua, *ref; };
 struct m3u { struct chan *c; int n; char **groups; int ngroups; };
 int  m3u_load(const char *path, struct m3u *out);       /* 0 ok, 1 it is an HLS stream description, -1 unreadable */
 void m3u_free(struct m3u *m);
-void text_ascii(char *dst, size_t n, const char *src);  /* UTF-8 -> what the 8x8 font can draw */
 int  is_url(const char *s);
 
 /* ---------------- GPU decoder and scaler (hwdec.c) ---------------- */

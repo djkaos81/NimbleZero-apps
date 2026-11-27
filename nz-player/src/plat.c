@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  * nz-player - screen and keyboard.
  *
- * Drawing and keys come from nzui.h (the NimbleZero SDK header).  On the device the
+ * Drawing and keys come from nzui.h and nzui_kit.h of the NimbleZero SDK; the kit's screens
+ * draw and wait through plat_present() and plat_poll() (nzk_flush_fn, nzk_poll_fn).  On the device the
  * finished picture is not written to /dev/fb0 but handed to the panel's DRM device with
  * one DIRTYFB call per frame, the same way nz-doom does it: that path is synchronised
  * with the panel (no tearing, up to 60 pictures a second, see docs/DISPLAY.md of
@@ -14,6 +15,7 @@
  *                      leaves when the script is finished
  */
 #define NZUI_IMPLEMENTATION
+#define NZUI_KIT_IMPLEMENTATION
 #include "nzp.h"
 #include <signal.h>
 #include <time.h>
@@ -78,6 +80,8 @@ bad:
 int plat_init(void)
 {
 	const char *k = getenv("NZP_KEYS");
+	nzk_flush_fn = plat_present; nzk_poll_fn = plat_poll;
+	nzk_idle_allow(0);          /* the screen is switched off here, in plat_poll(), not by the kit */
 	headless = getenv("NZP_HEADLESS") != NULL;
 	if (k) script = strdup(k);
 	signal(SIGTERM, on_signal); signal(SIGINT, on_signal); signal(SIGHUP, on_signal);
