@@ -95,6 +95,16 @@ static void fail_to_none(const char *what)
 
 void aout_write(const int16_t *s, int frames)
 {
+	static FILE *dump; static int dump_tried;    /* tests: NZP_AUDIO_DUMP=file gets every sample written */
+	if (!dump_tried) { const char *d = getenv("NZP_AUDIO_DUMP"); dump_tried = 1; if (d && *d) dump = fopen(d, "wb"); }
+	if (dump) {   /* the time the sound written would have ended; if the device would have run dry, silence */
+		static double dump_end; static const int16_t z[2048] = {0}; double now = now_s();
+		if (dump_end > 0 && dump_end < now - 0.002)
+			for (long k = (long)((now - dump_end) * a_rate); k > 0; k -= 1024) fwrite(z, 4, (size_t)(k > 1024 ? 1024 : k), dump);
+		if (dump_end < now) dump_end = now;
+		dump_end += (double)frames / a_rate;
+	}
+	if (dump) { fwrite(s, 4, (size_t)frames, dump); fflush(dump); }
 	if (kind == A_PULSE) {
 		int err = 0;
 		if (pa_write(pa_s, s, (size_t)frames * a_ch * 2, &err) < 0) fail_to_none("write");

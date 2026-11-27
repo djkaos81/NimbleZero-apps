@@ -69,6 +69,10 @@ static struct {
 	struct hwdec *hw; int hw_active;         /* H.264 on the GPU (hwdec.c) */
 	unsigned long shown, dropped, dropped_disp, decoded, win_dec, win_late; double win_t0, win_late_sum;
 	char vcodec[24], acodec[24], alang[8], sink[8]; int vw, vh, arate, ach; double fps;
+	/* gapless: the file that follows (pl_set_next); once the reader reaches the end of this
+	 * one it opens that and reads on from it (pend_ic, pend_a), and the sound thread changes
+	 * over to it where its first packet begins (a marker packet in the sound queue) */
+	char next_url[2048], pend_url[2048]; AVFormatContext *pend_ic; int pend_a, track, next_given;   /* next_given: track for which pl_set_next was called */
 	double br_t0, br_kbps; unsigned long br_bytes;   /* data rate of the picture stream, from its time stamps */
 } P;
 
@@ -97,6 +101,8 @@ static void clk_update_run(void)
 	P.clk_run = run;
 	pthread_cond_broadcast(&cv);
 }
+
+static char gapless_mark;                    /* pkt->opaque of the marker packet: the next file begins here */
 
 /* ---------------- packet queues (mutex held) ---------------- */
 static void q_put(struct pktq *q, AVPacket *pkt, double dur)
@@ -177,10 +183,36 @@ static AVCodecContext *open_decoder(AVStream *st, int video)
 }
 
 /* ================= sound thread ================= */
+/* The sound thread has reached the first packet of the next file: from here on it is the
+ * file being played (its length, position, sound tracks). */
+static int gapless_change_over(void)
+{
+	AVFormatContext *old;
+	pthread_mutex_lock(&mx);
+	old = P.ic;
+	if (!P.pend_ic) { pthread_mutex_unlock(&mx); return 0; }   /* given up meanwhile (seek) */
+	P.ic = P.pend_ic; P.a_idx = P.pend_a; P.pend_ic = NULL; P.a_gen++; P.track++;
+	snprintf(P.url, sizeof(P.url), "%s", P.pend_url);
+	P.n_audio = 0;
+	for (unsigned i = 0; i < P.ic->nb_streams && P.n_audio < MAX_AUDIO; i++)
+		if (P.ic->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) P.audio_ids[P.n_audio++] = (int)i;
+	P.n_subs = P.n_sub_files = 0; P.s_idx = P.s_sel = -1;
+	P.duration = P.ic->duration != AV_NOPTS_VALUE && P.ic->duration > 0 ? P.ic->duration / (double)AV_TIME_BASE : 0;
+	P.live = P.duration <= 0;
+	P.seekable = !P.live && !(P.ic->ctx_flags & AVFMTCTX_UNSEEKABLE);
+	P.start_time = P.ic->start_time != AV_NOPTS_VALUE ? P.ic->start_time / (double)AV_TIME_BASE : 0;
+	P.clk_pts = NAN; P.pos_hint = 0; P.skip_until = NAN;
+	pthread_cond_broadcast(&cv);
+	pthread_mutex_unlock(&mx);
+	avformat_close_input(&old);
+	fprintf(stderr, "nz-player: gapless: now playing the next file\n");
+	return 1;
+}
+
 static void *audio_thread(void *arg)
 {
 	AVCodecContext *ctx = NULL; SwrContext *swr = NULL; AVFrame *fr = av_frame_alloc();
-	int gen = -1, serial = -1, in_rate = 0, in_fmt = -1, out_rate = 0, was_paused = 0;
+	int gen = -1, serial = -1, in_rate = 0, in_fmt = -1, out_rate = 0, was_paused = 0, keep_serial = 0;
 	AVChannelLayout in_layout = {0}; int16_t *buf = NULL; int buf_frames = 0;
 	double pts_end = NAN;
 	/* The last half second written, so that what the device had not played yet when a
@@ -204,9 +236,10 @@ static void *audio_thread(void *arg)
 		}
 		if (P.abort) { pthread_mutex_unlock(&mx); break; }
 		got = q_get(&P.aq, &pkt, &ps);
-		if (gen != P.a_gen) {                /* first run, or another sound track was chosen */
+		if (gen != P.a_gen) {                /* first run, another sound track was chosen, or the next file (gapless) */
 			AVStream *st = P.ic->streams[P.a_idx]; AVDictionaryEntry *l = av_dict_get(st->metadata, "language", NULL, 0);
-			gen = P.a_gen; serial = -1;
+			gen = P.a_gen; if (!keep_serial) serial = -1;   /* gapless: the device is not flushed */
+			keep_serial = 0;
 			avcodec_free_context(&ctx);
 			pthread_mutex_unlock(&mx);
 			ctx = open_decoder(st, 0);
@@ -218,6 +251,9 @@ static void *audio_thread(void *arg)
 		pthread_cond_broadcast(&cv);         /* the reader may be waiting for room */
 		pthread_mutex_unlock(&mx);
 		if (!got) continue;
+		int change_over = pkt && pkt->opaque == &gapless_mark;
+		if (change_over) av_packet_free(&pkt);   /* drain this file's decoder, then change over (below) */
+		if (!ctx && change_over) { keep_serial = gapless_change_over(); continue; }
 		if (!ctx) { av_packet_free(&pkt); if (!pkt) { pthread_mutex_lock(&mx); P.a_done = 1; pthread_mutex_unlock(&mx); } continue; }
 		if (ps != serial) { avcodec_flush_buffers(ctx); serial = ps; pts_end = NAN; aout_flush(); ring_n = replay = 0; if (swr) swr_close(swr), swr_init(swr); }
 		if (replay > 0 && out_rate) {            /* after a pause: first what was cut off */
@@ -292,6 +328,7 @@ static void *audio_thread(void *arg)
 				}
 			}
 		}
+		if (change_over) { keep_serial = gapless_change_over(); continue; }   /* what the device holds plays on */
 		if (draining) {
 			double lat = aout_latency();
 			if (lat > 0 && lat < 1.0) usleep((useconds_t)(lat * 1e6));   /* let the last sound out */
@@ -853,9 +890,34 @@ static double pkt_seconds(const AVPacket *pkt, const AVStream *st)
 	return 0;
 }
 
+/* gapless: open the next file; it must be a local file with sound and no picture */
+static AVFormatContext *open_next(const char *url, int *a_out)
+{
+	AVFormatContext *ic = avformat_alloc_context(); int a, v;
+	if (!ic) return NULL;
+	ic->interrupt_callback.callback = int_cb;
+	if (avformat_open_input(&ic, url, NULL, NULL) < 0) return NULL;
+	ic->flags |= AVFMT_FLAG_GENPTS;
+	if (avformat_find_stream_info(ic, NULL) < 0) { avformat_close_input(&ic); return NULL; }
+	v = av_find_best_stream(ic, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
+	if (v >= 0 && (ic->streams[v]->disposition & AV_DISPOSITION_ATTACHED_PIC)) v = -1;
+	a = av_find_best_stream(ic, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
+	if (v >= 0 || a < 0 || !avcodec_find_decoder(ic->streams[a]->codecpar->codec_id)) { avformat_close_input(&ic); return NULL; }
+	*a_out = a;
+	return ic;
+}
+static void close_pending(void)              /* mutex held; gives up a change-over not yet reached */
+{
+	AVFormatContext *ic = P.pend_ic;
+	if (!ic) return;
+	P.pend_ic = NULL;
+	snprintf(P.next_url, sizeof(P.next_url), "%s", P.pend_url);   /* tried again at the end */
+	pthread_mutex_unlock(&mx); avformat_close_input(&ic); pthread_mutex_lock(&mx);
+}
+
 static void *read_thread(void *arg)
 {
-	AVPacket *pkt = NULL; int drained = 0;
+	AVPacket *pkt = NULL; int drained = 0; double hold_since = 0;
 	(void)arg;
 	if (open_input() < 0) return NULL;
 	for (;;) {
@@ -870,7 +932,10 @@ static void *read_thread(void *arg)
 			wait_ms(P.eof ? 100 : 20);
 		}
 		if (P.abort) { pthread_mutex_unlock(&mx); break; }
-		if ((do_seek = P.seek_req)) { gen = P.seek_gen; target = P.seek_target; }
+		if ((do_seek = P.seek_req)) { gen = P.seek_gen; target = P.seek_target; close_pending(); }
+		/* what is read: this file, or (gapless) the next one already */
+		AVFormatContext *ic = P.pend_ic ? P.pend_ic : P.ic;
+		int ra = P.pend_ic ? P.pend_a : P.a_idx, rv = P.pend_ic ? -1 : P.v_idx, rs = P.pend_ic ? -1 : P.s_idx;
 		pthread_mutex_unlock(&mx);
 
 		if (do_seek) {
@@ -892,16 +957,47 @@ static void *read_thread(void *arg)
 		}
 
 		if (!pkt && !(pkt = av_packet_alloc())) { set_err("out of memory", 0); break; }
-		r = av_read_frame(P.ic, pkt);
+		r = av_read_frame(ic, pkt);
 		if (r == AVERROR(EAGAIN)) { usleep(10000); continue; }
 		pthread_mutex_lock(&mx);
+		/* gapless: at the end of the next file before the sound thread has changed over to it, or
+		 * before the caller has said what follows it: wait (at most 3 s) instead of ending */
+		if (r == AVERROR_EOF && !P.abort && !drained && !P.seek_req && (P.pend_ic || P.next_given != P.track) && !P.net) {
+			double t = now_s();
+			if (!hold_since) hold_since = t;
+			if (t - hold_since < 3.0) { wait_ms(20); pthread_mutex_unlock(&mx); continue; }
+		}
+		if (r != AVERROR_EOF) hold_since = 0;
+		if (r == AVERROR_EOF && !P.abort && !drained && P.next_url[0] && !P.pend_ic && !P.seek_req && P.v_idx < 0 && P.a_idx >= 0 && !P.net) {
+			/* gapless: read on from the next file; a marker tells the sound thread where it begins */
+			char url[2048]; AVFormatContext *nic; int na = -1; AVPacket *m;
+			snprintf(url, sizeof(url), "%s", P.next_url); P.next_url[0] = 0;
+			pthread_mutex_unlock(&mx);
+			nic = open_next(url, &na);
+			m = nic ? av_packet_alloc() : NULL;
+			pthread_mutex_lock(&mx);
+			if (nic && m && !P.abort && !P.seek_req) {
+				hold_since = 0;
+				m->opaque = &gapless_mark;
+				P.pend_ic = nic; P.pend_a = na; snprintf(P.pend_url, sizeof(P.pend_url), "%s", url);
+				q_put(&P.aq, m, 0);
+				pthread_cond_broadcast(&cv);
+				pthread_mutex_unlock(&mx);
+				fprintf(stderr, "nz-player: gapless: the next file is ready (%s)\n", url);
+				continue;
+			}
+			fprintf(stderr, "nz-player: gapless: %s does not follow without a pause (not a sound file, or unreadable)\n", url);
+			av_packet_free(&m);
+			if (nic) { pthread_mutex_unlock(&mx); avformat_close_input(&nic); pthread_mutex_lock(&mx); }
+			if (P.abort || P.seek_req) { pthread_mutex_unlock(&mx); continue; }
+		}
 		if (r < 0) {
 			if (!P.abort) {
 				if (r != AVERROR_EOF) { char e[96]; av_strerror(r, e, sizeof(e)); fprintf(stderr, "nz-player: reading stopped: %s\n", e); }
 				P.eof = 1;
 				if (!drained) {                  /* an empty packet tells each decoder to give out what it still holds */
-					if (P.a_idx >= 0) q_put(&P.aq, NULL, 0);
-					if (P.v_idx >= 0) q_put(&P.vq, NULL, 0);
+					if (ra >= 0) q_put(&P.aq, NULL, 0);
+					if (rv >= 0) q_put(&P.vq, NULL, 0);
 					drained = 1;
 				}
 				check_buffering();
@@ -909,26 +1005,26 @@ static void *read_thread(void *arg)
 			}
 		} else {
 			int idx = pkt->stream_index;
-			if (idx == P.v_idx && P.skip_pending) {
+			if (idx == rv && P.skip_pending) {
 				/* The demuxer went back to a key frame.  If that is close to the place asked for,
 				 * the frames in between are decoded without being played; if it is far, play from
 				 * the key frame (decoding seconds of video unseen would feel like a hang). */
 				int64_t ts = pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts;
-				if (ts == AV_NOPTS_VALUE || P.skip_until - ts * av_q2d(P.ic->streams[idx]->time_base) > 3.0) P.skip_until = NAN;
+				if (ts == AV_NOPTS_VALUE || P.skip_until - ts * av_q2d(ic->streams[idx]->time_base) > 3.0) P.skip_until = NAN;
 				P.skip_pending = 0;
 			}
-			if (idx == P.v_idx) {              /* data rate over the last second or so of video */
+			if (idx == rv) {              /* data rate over the last second or so of video */
 				int64_t ts = pkt->dts != AV_NOPTS_VALUE ? pkt->dts : pkt->pts;
-				double t = ts != AV_NOPTS_VALUE ? ts * av_q2d(P.ic->streams[idx]->time_base) : NAN;
+				double t = ts != AV_NOPTS_VALUE ? ts * av_q2d(ic->streams[idx]->time_base) : NAN;
 				P.br_bytes += (unsigned long)pkt->size;
 				if (!isnan(t)) {
 					if (isnan(P.br_t0) || t < P.br_t0 || t - P.br_t0 > 10.0) { P.br_t0 = t; P.br_bytes = 0; }
 					else if (t - P.br_t0 >= 1.0) { P.br_kbps = P.br_bytes * 8.0 / (t - P.br_t0) / 1000.0; P.br_t0 = t; P.br_bytes = 0; }
 				}
 			}
-			if (idx == P.s_idx) sub_packet(pkt, P.ic->streams[idx]->time_base.num, P.ic->streams[idx]->time_base.den);
-			if (idx == P.a_idx || idx == P.v_idx) {
-				q_put(idx == P.a_idx ? &P.aq : &P.vq, pkt, pkt_seconds(pkt, P.ic->streams[idx]));
+			if (idx == rs) sub_packet(pkt, ic->streams[idx]->time_base.num, ic->streams[idx]->time_base.den);
+			if (idx == ra || idx == rv) {
+				q_put(idx == ra ? &P.aq : &P.vq, pkt, pkt_seconds(pkt, ic->streams[idx]));
 				pkt = NULL;
 				check_buffering();
 				pthread_cond_broadcast(&cv);
@@ -975,6 +1071,7 @@ void pl_close(void)
 	q_flush(&P.aq); q_flush(&P.vq);
 	sub_stop();
 	if (P.ic) avformat_close_input(&P.ic);
+	if (P.pend_ic) avformat_close_input(&P.pend_ic);
 	av_freep(&P.pq);
 	P.opened = 0; P.pq_n = 0;
 }
@@ -994,6 +1091,15 @@ enum pl_state pl_state(void)
 }
 
 const char *pl_error(void) { return P.err; }
+void pl_set_next(const char *url)
+{
+	pthread_mutex_lock(&mx);
+	snprintf(P.next_url, sizeof(P.next_url), "%s", url && !is_url(url) ? url : "");
+	P.next_given = P.track;
+	pthread_cond_broadcast(&cv);
+	pthread_mutex_unlock(&mx);
+}
+int pl_track(void) { int t; pthread_mutex_lock(&mx); t = P.track; pthread_mutex_unlock(&mx); return t; }
 double pl_duration(void)
 {
 	double d;
@@ -1096,7 +1202,7 @@ int pl_cycle_audio(void)
 {
 	int no = 0, at = 0; double pos;
 	pthread_mutex_lock(&mx);
-	if (P.opened && P.has_audio && P.n_audio > 1) {
+	if (P.opened && P.has_audio && P.n_audio > 1 && !P.pend_ic) {
 		for (int i = 0; i < P.n_audio; i++) if (P.audio_ids[i] == P.a_idx) at = i;
 		at = (at + 1) % P.n_audio; no = at + 1;
 		P.a_idx = P.audio_ids[at]; P.a_gen++;

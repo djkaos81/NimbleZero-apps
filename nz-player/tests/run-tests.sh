@@ -56,6 +56,15 @@ K="down,down,down,down,down,enter,a,wait:100,enter,p,wait:9000,shot:$W/q3.ppm,es
 HOME="$W/q" NZP_CONFIG_DIR="$W/cfgq" NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
 ok "list in Browse: add to queue, then play it as the queue" "[ $rc -eq 0 ] && [ \$(grep -c '^[^#]' '$W/cfgq/queue.m3u') -eq 2 ] && grep -q 'the queue moves on' '$W/log' && [ \$(colours $W/q3.ppm) -lt 40 ]"
 
+# gapless: three 2 s FLAC files from the queue; every sample written (NZP_AUDIO_DUMP, with
+# silence for any time the sound output would have run dry) must be exactly 6 s
+mkdir -p "$W/g" "$W/cfgg"
+for i in 1 2 3; do ffmpeg -loglevel error -y -f lavfi -i "sine=f=$((300 * i)):r=44100:d=2" -c:a flac "$W/g/f$i.flac"; done
+K="space,down,space,down,space,tab,tab,enter,wait:8000,esc,wait:100"
+HOME="$W/g" NZP_CONFIG_DIR="$W/cfgg" NZP_AUDIO_DUMP="$W/g.pcm" NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
+sz=$(stat -c %s "$W/g.pcm" 2>/dev/null || echo 0)
+ok "gapless: three sound files follow without a pause" "[ $rc -eq 0 ] && [ \$(grep -c 'gapless: now playing the next' '$W/log') -eq 2 ] && [ $sz -ge 1058400 ] && [ $sz -le 1058800 ]"
+
 # The GPU code path of the player, with the stand-in decoder of tests/hwdec_fake.c ("make fake"):
 #   NZP_TEST_FAKE=1 tests/run-tests.sh ./nz-player-fake
 # subtitles: a file next to the video (Windows-1252, to test the conversion) and a track inside it

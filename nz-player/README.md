@@ -102,13 +102,14 @@ symbols in the footers; UTF-8 text in the system font.
 ### Options
 
 Options has three tabs: **General** (Resume movies, Seek step, Stream buffer, Reconnect live
-streams, Queued streams move on, Screen off while playing, Technical overlay), **Audio**
+streams, Queued streams move on, Screen off while playing, Gapless playback, Technical overlay), **Audio**
 (Volume, Sound timing) and **Video** (GPU decoding, Decoding, Scaling filter, Picture shape,
 Subtitles at start, Subtitle size). Tab goes to the next.
 
 | Option | Values | Meaning |
 |---|---|---|
 | Queued streams move on | **Off**, 15, 30, 60, 120 min | A live stream played from the queue gives way to the next entry after this time. |
+| Gapless playback | **On**, Off | Sound files from the queue follow each other without a pause: while one plays to its end, the next is opened and read on, and the sound output stays open, so the last sample of one file is followed directly by the first of the next (encoder delay and padding of MP3, AAC and Opus files are left out as the files declare them). Applies to files on the Cardputer with sound and no picture (cover art is fine); a video or a stream in the queue starts the usual way. Files of a different sample rate need the sound output opened again, which costs a few milliseconds. |
 | Screen off while playing | **Sound only**, Never | While sound without a picture plays, the screen switches off after the time set in the launcher's Options (any key wakes it). A video keeps it on. |
 | Stream buffer | Off, 0.5 - 30 s (3 s) | How much of a network stream is collected before it starts, and again whenever it runs dry. Larger: fewer stalls on a weak connection, slower channel change. The bar at the bottom shows the level. Local files are not affected. |
 | Reconnect live streams | On / Off | Open a live stream again when it ends or fails (up to five times in a row). |
@@ -368,11 +369,13 @@ writes the Store's fields `NZ-Title`, `Section` and `Description`).
 
 Test hooks, any build: `NZP_HEADLESS=1` (no screen or keyboard),
 `NZP_KEYS="down,enter,wait:2000,shot:/tmp/a.ppm,esc"` (scripted keys, pauses,
-screenshots), `NZP_AUDIO=pulse|alsa|none`, `NZP_CONFIG_DIR`, `NZP_DEBUG=1`.
+screenshots), `NZP_AUDIO=pulse|alsa|none`, `NZP_CONFIG_DIR`, `NZP_DEBUG=1`,
+`NZP_STREAMS_DIR` (folder of tab Stream), `NZP_AUDIO_DUMP=file` (every sample written to
+the sound output, with silence wherever the output would have run dry: the gapless test
+checks its length). `tests/run-tests.sh` has 14 checks since 0.4.1.
 
 ## Not in this version
 
 Hardware decoding of HEVC (the chip decodes H.264 and MPEG-4 only), teletext subtitles,
 a way to type in a stream address on the device, favourites, programme guide (EPG),
-playlists that repeat or shuffle. Gapless playback (planned for the next test build), the
-Now Playing screen and visualizers, tracker, chiptune, SID and xSF formats (planned).
+playlists that repeat or shuffle. The Now Playing screen and visualizers, tracker, chiptune, SID and xSF formats (planned).

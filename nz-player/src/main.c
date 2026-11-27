@@ -60,14 +60,14 @@ static int step_in(const int *t, int n, int cur, int d)
 static const int moveon_steps[] = { 0, 15, 30, 60, 120 };
 
 enum { O_BUFFER, O_RECONNECT, O_HWDEC, O_SCALER, O_ASPECT, O_SPEED, O_SEEK, O_RESUME, O_AVDELAY, O_VOLUME, O_INFO, O_SUBS, O_SUBSIZE,
-	O_MOVEON, O_SCREENOFF, O_COUNT };
+	O_MOVEON, O_SCREENOFF, O_GAPLESS, O_COUNT };
 static const char *opt_names[O_COUNT] = { "Stream buffer", "Reconnect live streams", "GPU decoding", "Scaling filter", "Picture shape", "Decoding",
 	"Seek step", "Resume movies", "Sound timing", "Volume", "Technical overlay", "Subtitles at start", "Subtitle size",
-	"Queued streams move on", "Screen off while playing" };
+	"Queued streams move on", "Screen off while playing", "Gapless playback" };
 /* the three tabs of Options and their settings, in order */
 static const char *const opt_tab_names[] = { "General", "Audio", "Video" };
 static const int opt_tab[3][O_COUNT + 1] = {
-	{ O_RESUME, O_SEEK, O_BUFFER, O_RECONNECT, O_MOVEON, O_SCREENOFF, O_INFO, -1 },
+	{ O_RESUME, O_SEEK, O_BUFFER, O_RECONNECT, O_MOVEON, O_SCREENOFF, O_GAPLESS, O_INFO, -1 },
 	{ O_VOLUME, O_AVDELAY, -1 },
 	{ O_HWDEC, O_SPEED, O_SCALER, O_ASPECT, O_SUBS, O_SUBSIZE, -1 },
 };
@@ -90,6 +90,7 @@ static void opt_value(int o, char *b, size_t n)
 	case O_INFO: snprintf(b, n, "%s", cfg.show_info ? "On" : "Off"); break;
 	case O_MOVEON: if (cfg.move_on_min) snprintf(b, n, "%d min", cfg.move_on_min); else snprintf(b, n, "Off"); break;
 	case O_SCREENOFF: snprintf(b, n, "%s", cfg.screen_off_play ? "Sound only" : "Never"); break;
+	case O_GAPLESS: snprintf(b, n, "%s", cfg.gapless ? "On" : "Off"); break;
 	}
 }
 static const char *opt_help(int o)
@@ -110,6 +111,7 @@ static const char *opt_help(int o)
 	case O_SUBSIZE: return "Size of text subtitles";
 	case O_MOVEON: return "A live stream in the queue gives way to the next entry after this time";
 	case O_SCREENOFF: return "Sound without a picture: the screen switches off as in the launcher's Options";
+	case O_GAPLESS: return "Sound files in the queue follow each other without a pause";
 	}
 	return "";
 }
@@ -131,6 +133,7 @@ static void opt_change(int o, int d)
 	case O_SUBSIZE: cfg.sub_size = (cfg.sub_size + 3 + d) % 3; break;
 	case O_MOVEON: { int k = 0; while (k < 4 && moveon_steps[k] < cfg.move_on_min) k++; k = (k + 5 + d) % 5; cfg.move_on_min = moveon_steps[k]; break; }
 	case O_SCREENOFF: cfg.screen_off_play = !cfg.screen_off_play; break;
+	case O_GAPLESS: cfg.gapless = !cfg.gapless; break;
 	}
 }
 
@@ -195,9 +198,11 @@ static int help_screen(void)
 }
 
 /* ---------------- playback ---------------- */
-enum { PLAY_BACK, PLAY_NEXT, PLAY_PREV, PLAY_QUIT, PLAY_ENDED, PLAY_FAILED };
+enum { PLAY_BACK, PLAY_NEXT, PLAY_PREV, PLAY_QUIT, PLAY_ENDED, PLAY_FAILED,
+       PLAY_GAPLESS };       /* ended, and the player already plays the next entry (pl_set_next) */
 enum { PF_LIST = 1,          /* played from a list: on a live stream Z/C go to the previous / next entry */
-       PF_QUEUE = 2 };       /* played from the queue: errors are not shown (the queue moves on), "move on" applies */
+       PF_QUEUE = 2,
+       PF_CONTINUE = 4 };    /* the player already plays this entry (gapless): it is not opened again */       /* played from the queue: errors are not shown (the queue moves on), "move on" applies */
 
 static void draw_icon(int x, int y, enum pl_state st)
 {
@@ -279,7 +284,7 @@ static void draw_info(const struct pl_info *in)
 }
 
 /* Play one item.  A file (not a network address) resumes where it was left. */
-static int play(const char *url, const char *title, const char *ua, const char *ref, int flags)
+static int play(const char *url, const char *title, const char *ua, const char *ref, int flags, const char *next)
 {
 	const char *local_path = is_url(url) ? NULL : url;
 	static uint16_t vframe[SCR_W * SCR_H];
@@ -287,10 +292,12 @@ static int play(const char *url, const char *title, const char *ua, const char *
 	double osd_until, toast_until = 0, last_draw = 0, opened_at = 0, live_since = now_s(), retry_at = 0, start = 0;
 	char toast[80] = ""; int result = PLAY_BACK, muted_vol = -1, osd_pinned = 0, reconnects = 0, played = 0, fails = 0, wait = 20, resumed = 0;
 
-	if (local_path && cfg.resume) start = resume_get(local_path);
+	int track = pl_track();
+	if (local_path && cfg.resume && !(flags & PF_CONTINUE)) start = resume_get(local_path);
 	memset(vframe, 0, sizeof(vframe));
 	plat_allow_idle(0);
-	pl_open(url, ua, ref, start);
+	if (!(flags & PF_CONTINUE)) { pl_open(url, ua, ref, start); track = 0; }
+	pl_set_next(cfg.gapless && (flags & PF_QUEUE) && next && is_media(next) ? next : NULL);
 	osd_until = now_s() + 4;
 	if (start > 1) { char t[16]; fmt_time(t, sizeof(t), start, start >= 3600); snprintf(toast, sizeof(toast), "Resumed at %s  0:restart", t); toast_until = now_s() + 4; resumed = 1; }
 #define TOAST(...) do { snprintf(toast, sizeof(toast), __VA_ARGS__); toast_until = now_s() + 1.8; } while (0)
@@ -305,6 +312,10 @@ static int play(const char *url, const char *title, const char *ua, const char *
 		if (in.hw_fails > hw_fails_seen) { TOAST("GPU decoder failed: software"); toast_until = now_s() + 5.0; }
 		if (in.hw_lowmem && !lowmem_told) { TOAST("Need %dMB VRAM for HW decode: Using SW", HW_MIN_GPU_MB);   /* 38 characters: the most one line holds */ toast_until = now_s() + 6.0; lowmem_told = 1; }   /* once per start of the player */
 		hw_fails_seen = in.hw_fails;
+		if (pl_track() != track) {           /* gapless: the next entry plays already */
+			if (local_path) resume_set(local_path, 0);
+			return PLAY_GAPLESS;
+		}
 		if (st == PL_PLAYING) { if (!opened_at) opened_at = t; if (t - opened_at > 20) { played = 1; fails = 0; } }
 
 		/* a live stream that stopped: open it again (a few times) */
@@ -422,11 +433,13 @@ leave:
  * end of an entry ends the list.  Returns -1 if the program should leave. */
 static int play_list(struct ilist *l, int *pos, int flags)
 {
-	int fails = 0;
+	int fails = 0, cont = 0;
 	while (l->n > 0 && *pos >= 0 && *pos < l->n) {
 		struct item *it = &l->it[*pos]; int r;
 		if (flags & PF_QUEUE) queue_cur = *pos;
-		r = play(it->url, it->title, it->ua, it->ref, flags | (l->n > 1 ? PF_LIST : 0));
+		r = play(it->url, it->title, it->ua, it->ref, flags | (l->n > 1 ? PF_LIST : 0) | cont, *pos + 1 < l->n ? l->it[*pos + 1].url : NULL);
+		cont = 0;
+		if (r == PLAY_GAPLESS) { (*pos)++; cont = PF_CONTINUE; continue; }
 		if (r == PLAY_QUIT) return -1;
 		if (r == PLAY_FAILED && (!(flags & PF_QUEUE) || ++fails >= l->n)) return 0;
 		if (r != PLAY_FAILED) fails = 0;
@@ -468,7 +481,7 @@ static int list_view(const char *path)
 	struct nzk_list gl = {0}, cl = {0}; const int rows = NZK_ROWS;
 	const char *base = strrchr(path, '/'); base = base ? base + 1 : path;
 	r = m3u_load(path, &m);
-	if (r == 1) { r = play(path, base, NULL, NULL, 0); return r == PLAY_QUIT ? -1 : 0; }   /* one HLS stream */
+	if (r == 1) { r = play(path, base, NULL, NULL, 0, NULL); return r == PLAY_QUIT ? -1 : 0; }   /* one HLS stream */
 	if (r < 0 || !m.n) { m3u_free(&m); return nzk_message("List", base, r < 0 ? "The file cannot be read." : "Nothing to play in this file.") < 0 ? -1 : 0; }
 	if (!(view = malloc((size_t)m.n * sizeof(int)))) { m3u_free(&m); return 0; }
 	if (m.ngroups < 2) group = -2;
@@ -745,7 +758,7 @@ int main(int argc, char **argv)
 	if (argc > 1) {                          /* nz-player FILE-or-URL: play it, then leave */
 		const char *b = strrchr(argv[1], '/');
 		if (is_list(argv[1]) && !is_url(argv[1])) list_view(argv[1]);
-		else play(argv[1], b && b[1] ? b + 1 : argv[1], NULL, NULL, 0);
+		else play(argv[1], b && b[1] ? b + 1 : argv[1], NULL, NULL, 0, NULL);
 		plat_quit();
 		return 0;
 	}

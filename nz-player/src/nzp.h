@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include "nzui_kit.h"   /* nzui.h and the shared look of NimbleZero apps (SDK) */
 
-#define NZP_VERSION "0.4.0"
+#define NZP_VERSION "0.4.1"
 #define SCR_W 320
 #define SCR_H 170
 
@@ -26,6 +26,7 @@ struct config {
 	int sub_size;      /* 0 small, 1 normal, 2 large */
 	int hwdec;         /* decode H.264 on the GPU when the system offers it */
 	int move_on_min;   /* a live stream played from the queue gives way to the next entry after this (0: never) */
+	int gapless;       /* sound files from the queue follow each other without a pause */
 	int screen_off_play;   /* the screen may switch off while sound without a picture plays */
 	char user_agent[160];
 	char dir[2][512];  /* last folder of tab Browse; [1] is no longer used */
@@ -125,6 +126,8 @@ struct pl_info {
 };
 void   pl_open(const char *url, const char *ua, const char *referer, double start_pos);
 void   pl_close(void);
+void   pl_set_next(const char *url);    /* gapless: a local sound file to read on with at the end (NULL: none) */
+int    pl_track(void);                  /* counts the changes to the next file made that way */
 enum pl_state pl_state(void);
 const char *pl_error(void);
 double pl_position(void);            /* seconds from the start */
