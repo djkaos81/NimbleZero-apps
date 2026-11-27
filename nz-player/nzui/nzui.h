@@ -306,6 +306,7 @@ void nzui_quit(void)
 }
 #else            /* ------------------------------------------------ device: fbdev + evdev */
 #include <dirent.h>
+#include <time.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
@@ -366,16 +367,40 @@ void nzui_flush(void)
 		}
 	}
 }
+/* The input devices are reopened only when the set of /dev/input/event* names has changed
+ * (a USB keyboard came or went), checked at most every 2 s, or when a device reports an
+ * error.  (Until 2026-11-27 they were reopened on every fourth time-out, which held up the
+ * picture of apps whose waits end many times a second.) */
+static unsigned nzui__dev_signature(void)
+{
+	DIR *d = opendir("/dev/input"); struct dirent *e; unsigned sig = 1;
+	while (d && (e = readdir(d))) {
+		unsigned h = 5381;
+		if (strncmp(e->d_name, "event", 5)) continue;
+		for (const char *c = e->d_name; *c; c++) h = h * 33 + (unsigned char)*c;
+		sig += h;
+	}
+	if (d) closedir(d);
+	return sig;
+}
 int nzui_poll(struct nzui_event *ev, int timeout_ms)
 {
-	static struct input_event q[32]; static int qn, qi; static int rescan;
+	static struct input_event q[32]; static int qn, qi; static unsigned sig; static double next;
 	for (;;) {
+		struct timespec ts; double now;
 		while (qi < qn) { struct input_event *e = &q[qi++]; if (e->type == EV_KEY) { ev->key = e->code; ev->value = e->value; return 1; } }
-		if (poll(nzui__in, nzui__nin, timeout_ms) <= 0) { if (++rescan % 4 == 0 || !nzui__nin) nzui__inputs(); return 0; }
+		clock_gettime(CLOCK_MONOTONIC, &ts); now = ts.tv_sec + ts.tv_nsec / 1e9;
+		if (now >= next) {
+			unsigned s = nzui__dev_signature();
+			if (!sig && nzui__nin) sig = s;             /* nzui_init() has just opened them */
+			if (s != sig || !nzui__nin) { nzui__inputs(); sig = s; }
+			next = now + 2.0;
+		}
+		if (poll(nzui__in, nzui__nin, timeout_ms) <= 0) return 0;
 		qn = qi = 0;
 		for (int i = 0; i < nzui__nin && !qn; i++)
 			if (nzui__in[i].revents & POLLIN) { ssize_t n = read(nzui__in[i].fd, q, sizeof(q)); if (n > 0) qn = (int)(n / sizeof(q[0])); }
-			else if (nzui__in[i].revents & (POLLERR | POLLHUP)) { nzui__inputs(); return 0; }
+			else if (nzui__in[i].revents & (POLLERR | POLLHUP | POLLNVAL)) { nzui__inputs(); sig = nzui__dev_signature(); return 0; }
 		timeout_ms = 0;
 		if (!qn) return 0;
 	}

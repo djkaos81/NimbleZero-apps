@@ -480,14 +480,12 @@ static void fmt_size(char *o, size_t n, long long s)
 static const char *const tab_names[] = { "Movies", "IPTV" };
 static void draw_browser(void)
 {
-	struct browser *b = &br[mode]; const int y0 = NZK_LIST_Y + NZK_TABS_H, rows = NZK_ROWS - 1;
-	int n = nzui_cells(b->dir), cols = NZK_COLS - 1;
+	struct browser *b = &br[mode]; const int y0 = NZK_TAB_LIST_Y, rows = NZK_TAB_ROWS;
 	nzk_list_fit(&b->l, rows);
 	nzk_begin();
 	nzk_title("Media Player", NULL);
 	nzk_tabrow(tab_names, 2, mode);
-	/* the folder: the path line under the tab row, its end if it is long */
-	nzk_text(4, NZK_SUB_Y + NZK_TABS_H, NZK_MUTED, cols, n > cols ? nzui_skip_cells(b->dir, n - cols) : b->dir);
+	nzk_subline_at(NZK_TAB_SUB_Y, b->dir, 1);   /* the folder; the end of a long path */
 	for (int i = 0; i < rows && b->l.top + i < b->l.n; i++) {
 		struct ent *e = &b->e[b->l.top + i]; int y = y0 + i * NZK_ROW_H, s = b->l.top + i == b->l.sel; char sz[12] = "";
 		if (e->dir) nzk_row(0, y, nzui_w, s, NZK_LINK, "/", e->name, NULL);
@@ -535,7 +533,7 @@ int main(int argc, char **argv)
 		draw_browser();
 		if ((r = nzk_wait(&ev, nzk_timeout())) < 0) break;
 		if (r != 1 || !ev.value) continue;
-		if (nzk_nav(ev.key)) { nzk_list_move(&b->l, nzk_nav(ev.key), NZK_ROWS - 1); continue; }
+		if (nzk_nav(ev.key)) { nzk_list_move(&b->l, nzk_nav(ev.key), NZK_TAB_ROWS); continue; }
 		if (ev.value != 1) continue;
 		if (nzk_leave(ev.key)) break;            /* Q, or Esc twice */
 		if (ev.key == KEY_TAB) mode = !mode;

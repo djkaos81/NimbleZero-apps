@@ -271,7 +271,8 @@ v0.1.0):
   reopening held the screen loop up.
 - Version 0.1.1 reads the input devices itself and reopens them only when a keyboard is
   plugged in or removed: "a solid 30" where 0.1.0 gave 27, and 60 a second with a 720p
-  video at 60 frames a second.
+  video at 60 frames a second. Since 0.3.12 this is the SDK's own `nzui_poll()` (fixed in
+  SDK commit 95e49ba the same way), so the player has no key reading of its own.
 - A comparable player on the stock firmware reached single-digit frame rates (owner's
   comparison).
 
@@ -335,9 +336,8 @@ libraries, so the build takes them from elsewhere:
 - `FFMPEG_SRC`: `ffmpeg-6.1.5.tar.xz` from the NimbleZero source archive, unpacked; only
   its header files are used.
 
-`nz-mkdeb` here is the SDK's script with two changes: the package no longer records mode
-0700 for `/`, and it writes the fields the next version's Store shows (`NZ-Title`,
-`--section`, `--description`).
+`nz-mkdeb` here is a copy of the SDK's `tools/nz-mkdeb` (since SDK commit 95e49ba it
+writes the Store's fields `NZ-Title`, `Section` and `Description`).
 
 Test hooks, any build: `NZP_HEADLESS=1` (no screen or keyboard),
 `NZP_KEYS="down,enter,wait:2000,shot:/tmp/a.ppm,esc"` (scripted keys, pauses,

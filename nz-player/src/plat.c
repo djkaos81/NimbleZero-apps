@@ -33,8 +33,6 @@ static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t
 static void on_signal(int s) { (void)s; quit_req = 1; }
 
 #if !defined(NZUI_SDL)
-static unsigned dev_sig; static double dev_next_scan;
-static unsigned dev_signature(void);
 #include <errno.h>
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
@@ -101,7 +99,6 @@ int plat_init(void)
 	out_name = "SDL";
 #else
 	out_name = "fbdev";
-	dev_sig = dev_signature(); dev_next_scan = now_s() + 2.0;   /* nzui_init() has just opened the devices */
 	if (!getenv("NZP_NO_DRM") && (!drm_try("/dev/dri/cardputer-zero-internal") || !drm_try("/dev/dri/card0") ||
 	    !drm_try("/dev/dri/card1") || !drm_try("/dev/dri/card2"))) out_name = "DRM";
 #endif
@@ -136,47 +133,8 @@ void plat_present_stats(double *avg_ms, double *max_ms)
 	pres_sum = pres_max = 0; pres_n = 0;
 }
 
-#if !defined(NZUI_SDL)
-/* Keys.  nzui_poll() closes and reopens every input device on each fourth time-out; that
- * suits a launcher that waits for minutes, but a player's waits end many times a second,
- * and each reopening holds the picture up.  Here the devices are reopened only when the
- * set of /dev/input/event* names has changed (a USB keyboard came or went). */
-static unsigned dev_signature(void)
-{
-	DIR *d = opendir("/dev/input"); struct dirent *e; unsigned sig = 1;
-	while (d && (e = readdir(d))) {
-		unsigned h = 5381;
-		if (strncmp(e->d_name, "event", 5)) continue;
-		for (const char *c = e->d_name; *c; c++) h = h * 33 + (unsigned char)*c;
-		sig += h;
-	}
-	if (d) closedir(d);
-	return sig;
-}
-static int dev_poll(struct nzui_event *ev, int timeout_ms)
-{
-	static struct input_event q[64]; static int qn, qi;
-	for (;;) {
-		double now;
-		while (qi < qn) { struct input_event *e = &q[qi++]; if (e->type == EV_KEY) { ev->key = e->code; ev->value = e->value; return 1; } }
-		now = now_s();
-		if (now >= dev_next_scan) {
-			unsigned s = dev_signature();
-			if (s != dev_sig || !nzui__nin) { nzui__inputs(); dev_sig = s; }
-			dev_next_scan = now + 2.0;
-		}
-		if (poll(nzui__in, nzui__nin, timeout_ms) <= 0) return 0;
-		qn = qi = 0;
-		for (int i = 0; i < nzui__nin && !qn; i++)
-			if (nzui__in[i].revents & POLLIN) { ssize_t n = read(nzui__in[i].fd, q, sizeof(q)); if (n > 0) qn = (int)(n / sizeof(q[0])); }
-			else if (nzui__in[i].revents & (POLLERR | POLLHUP | POLLNVAL)) { nzui__inputs(); dev_sig = dev_signature(); return 0; }
-		timeout_ms = 0;
-		if (!qn) return 0;
-	}
-}
-#else
+/* Keys: nzui_poll() of the SDK (since 4e1ee98 it reopens the input devices only when they change). */
 #define dev_poll nzui_poll
-#endif
 
 static void present_now(void);
 void plat_present(void)

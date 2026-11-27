@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include "nzui_kit.h"   /* nzui.h and the shared look of NimbleZero apps (SDK) */
 
-#define NZP_VERSION "0.3.11"
+#define NZP_VERSION "0.3.12"
 #define SCR_W 320
 #define SCR_H 170
 
