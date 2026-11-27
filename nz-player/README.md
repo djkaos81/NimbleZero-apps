@@ -37,24 +37,44 @@ where the player starts).
 
 ## Using it
 
-The player opens with a file selector. **Tab** switches between its two modes:
+The player opens with three tabs; **Tab** goes to the next (Shift+Tab: the one before).
 
-- **Movies** - folders and video/sound files. Enter plays.
-- **IPTV** - folders and `.m3u` / `.m3u8` channel lists. Enter opens the list: its groups
-  (if it has `group-title`s), then its channels. Enter plays a channel.
+- **Browse** - folders, every file the player plays (video and sound), and `.m3u` /
+  `.m3u8` lists, in name order: sorting your media is up to you. Enter plays a file (N / P:
+  the next / previous file of the folder); **Space** adds it to the queue (on a folder:
+  every playable file in it and in its sub-folders; on a list: its entries). Enter on a
+  list asks: **Enter** view its entries, **P** play it (it replaces the queue), **A** add
+  it to the queue.
+- **Stream** - the lists in `~/streams` (`/home/<user>/streams`). Enter opens one: its
+  groups (if it has `group-title`s), then its entries. Enter plays an entry, Space adds
+  it (or a whole group) to the queue.
+- **Playlist** - the queue (its length is shown on the tab). Enter plays from the selected
+  entry to the end; the next entry follows when one ends or cannot be played. **D** removes
+  an entry, **Shift+D** empties the queue, **Shift+F / Shift+X** move an entry up / down,
+  **S** saves the queue as `~/playlists/<name>.m3u`. The queue is kept between runs
+  (`~/.config/nz-player/queue.m3u`).
+
+Streams can be queued too. A live stream from the queue plays until you move on (N, or Z / C)
+or until the time set in "Queued streams move on" has passed; when it ends or fails (after
+the reconnect attempts), the queue goes on. On a live stream played from a list or the
+queue, **Z / C** change channel (previous / next entry); on a file they seek.
 
 | Where | Key | Does |
 |---|---|---|
 | Lists | F / X (or Up / Down) | move |
 | | Z / C (or Left / Right) | page up / down |
 | | Enter | open / play |
+| | Space | add to the queue |
 | | Backspace | folder above |
-| | Tab | Movies / IPTV |
+| | Tab | next tab |
+| Playlist | D, Shift+D | remove the entry, empty the queue |
+| | Shift+F / Shift+X | move the entry up / down |
+| | S | save the queue as an .m3u |
 | | O | options |
 | | H | key overview |
 | | R | read the folder again |
 | | Esc twice, or Q | leave the player |
-| Playing | Z / C (or Left / Right) | seek back / forward (movies; step in Options) |
+| Playing | Z / C (or Left / Right) | seek back / forward (files; step in Options); live stream from a list: previous / next channel |
 | | F / X (or Up / Down) | volume |
 | | Space | pause |
 | | Esc (or the same key without Fn, Backspace, Q) | back to the list |
@@ -75,14 +95,21 @@ wrap around), as everywhere in NimbleZero.
 
 The screens follow the NimbleZero style guide (`STYLE.md` of the
 [NimbleZero SDK](https://github.com/djkaos81/NimbleZero-SDK)) and are drawn with its kit
-(`nzui/nzui_kit.h`): title bar with Bluetooth, Wi-Fi, battery and clock; Movies and IPTV
-as a row of tabs under it; the help for the selected setting above the footer; key
+(`nzui/nzui_kit.h`): title bar with Bluetooth, Wi-Fi, battery and clock; the tabs in a
+row under it; the help for the selected setting above the footer; key
 symbols in the footers; UTF-8 text in the system font.
 
 ### Options
 
+Options has three tabs: **General** (Resume movies, Seek step, Stream buffer, Reconnect live
+streams, Queued streams move on, Screen off while playing, Technical overlay), **Audio**
+(Volume, Sound timing) and **Video** (GPU decoding, Decoding, Scaling filter, Picture shape,
+Subtitles at start, Subtitle size). Tab goes to the next.
+
 | Option | Values | Meaning |
 |---|---|---|
+| Queued streams move on | **Off**, 15, 30, 60, 120 min | A live stream played from the queue gives way to the next entry after this time. |
+| Screen off while playing | **Sound only**, Never | While sound without a picture plays, the screen switches off after the time set in the launcher's Options (any key wakes it). A video keeps it on. |
 | Stream buffer | Off, 0.5 - 30 s (3 s) | How much of a network stream is collected before it starts, and again whenever it runs dry. Larger: fewer stalls on a weak connection, slower channel change. The bar at the bottom shows the level. Local files are not affected. |
 | Reconnect live streams | On / Off | Open a live stream again when it ends or fails (up to five times in a row). |
 | GPU decoding | **Automatic**, Off | H.264 up to 1920x1080 (8 bit) is decoded and shrunk by the GPU instead of the processor; see "GPU decoding" below. Takes effect with the next video. |
@@ -347,4 +374,5 @@ screenshots), `NZP_AUDIO=pulse|alsa|none`, `NZP_CONFIG_DIR`, `NZP_DEBUG=1`.
 
 Hardware decoding of HEVC (the chip decodes H.264 and MPEG-4 only), teletext subtitles,
 a way to type in a stream address on the device, favourites, programme guide (EPG),
-playlists that repeat or shuffle.
+playlists that repeat or shuffle. Gapless playback (planned for the next test build), the
+Now Playing screen and visualizers, tracker, chiptune, SID and xSF formats (planned).

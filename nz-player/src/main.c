@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-only
- * nz-player - movie and IPTV player for NimbleZero (M5Stack Cardputer Zero, 320x170).
+ * nz-player - media player for NimbleZero (M5Stack Cardputer Zero, 320x170).
  *
- * Screens: file selector (two modes, Tab switches) -> channel list (IPTV) -> playback;
- * Options and Help from the selector, Options also during playback.
+ * Screens: three tabs (Browse: folders, files and lists; Stream: the lists in ~/streams;
+ * Playlist: the queue) -> a list's entries -> playback; Options (three tabs) and the key
+ * overview from everywhere, Options also during playback.
  *
- * Keys follow the NimbleZero launcher: F/X/Z/C are up/down/left/right without Fn; real
- * arrow keys work as well.
+ * Keys follow the NimbleZero style guide: F/X/Z/C are up/down/page without Fn; real arrow
+ * keys work as well.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -56,9 +57,20 @@ static int step_in(const int *t, int n, int cur, int d)
 	return t[best];
 }
 
-enum { O_BUFFER, O_RECONNECT, O_HWDEC, O_SCALER, O_ASPECT, O_SPEED, O_SEEK, O_RESUME, O_AVDELAY, O_VOLUME, O_INFO, O_SUBS, O_SUBSIZE, O_COUNT };
+static const int moveon_steps[] = { 0, 15, 30, 60, 120 };
+
+enum { O_BUFFER, O_RECONNECT, O_HWDEC, O_SCALER, O_ASPECT, O_SPEED, O_SEEK, O_RESUME, O_AVDELAY, O_VOLUME, O_INFO, O_SUBS, O_SUBSIZE,
+	O_MOVEON, O_SCREENOFF, O_COUNT };
 static const char *opt_names[O_COUNT] = { "Stream buffer", "Reconnect live streams", "GPU decoding", "Scaling filter", "Picture shape", "Decoding",
-	"Seek step", "Resume movies", "Sound timing", "Volume", "Technical overlay", "Subtitles at start", "Subtitle size" };
+	"Seek step", "Resume movies", "Sound timing", "Volume", "Technical overlay", "Subtitles at start", "Subtitle size",
+	"Queued streams move on", "Screen off while playing" };
+/* the three tabs of Options and their settings, in order */
+static const char *const opt_tab_names[] = { "General", "Audio", "Video" };
+static const int opt_tab[3][O_COUNT + 1] = {
+	{ O_RESUME, O_SEEK, O_BUFFER, O_RECONNECT, O_MOVEON, O_SCREENOFF, O_INFO, -1 },
+	{ O_VOLUME, O_AVDELAY, -1 },
+	{ O_HWDEC, O_SPEED, O_SCALER, O_ASPECT, O_SUBS, O_SUBSIZE, -1 },
+};
 
 static void opt_value(int o, char *b, size_t n)
 {
@@ -76,6 +88,8 @@ static void opt_value(int o, char *b, size_t n)
 	case O_AVDELAY: if (cfg.av_delay_ms) snprintf(b, n, "%+d ms (%s)", cfg.av_delay_ms, cfg.av_delay_ms > 0 ? "later" : "earlier"); else snprintf(b, n, "0 ms"); break;
 	case O_VOLUME: snprintf(b, n, "%d %%", cfg.volume); break;
 	case O_INFO: snprintf(b, n, "%s", cfg.show_info ? "On" : "Off"); break;
+	case O_MOVEON: if (cfg.move_on_min) snprintf(b, n, "%d min", cfg.move_on_min); else snprintf(b, n, "Off"); break;
+	case O_SCREENOFF: snprintf(b, n, "%s", cfg.screen_off_play ? "Sound only" : "Never"); break;
 	}
 }
 static const char *opt_help(int o)
@@ -92,6 +106,10 @@ static const char *opt_help(int o)
 	case O_AVDELAY: return "Sound against picture; keys J and K";
 	case O_VOLUME: return "This player only; system: Options menu";
 	case O_INFO: return "Codec, frames, buffer; key I";
+	case O_SUBS: return "Show the first subtitle track; key S";
+	case O_SUBSIZE: return "Size of text subtitles";
+	case O_MOVEON: return "A live stream in the queue gives way to the next entry after this time";
+	case O_SCREENOFF: return "Sound without a picture: the screen switches off as in the launcher's Options";
 	}
 	return "";
 }
@@ -111,40 +129,75 @@ static void opt_change(int o, int d)
 	case O_INFO: cfg.show_info = !cfg.show_info; break;
 	case O_SUBS: cfg.subs = !cfg.subs; break;
 	case O_SUBSIZE: cfg.sub_size = (cfg.sub_size + 3 + d) % 3; break;
+	case O_MOVEON: { int k = 0; while (k < 4 && moveon_steps[k] < cfg.move_on_min) k++; k = (k + 5 + d) % 5; cfg.move_on_min = moveon_steps[k]; break; }
+	case O_SCREENOFF: cfg.screen_off_play = !cfg.screen_off_play; break;
 	}
 }
 
-/* returns -1 if the program should leave */
+/* Options in three tabs.  The kit's nzk_options() has no tab row (SDK 4e1ee98), so this is
+ * its screen and keys with one: drawn with the kit's pieces, laid out as nzk_options lays
+ * out its list, under a tab row.  Returns -1 if the program should leave. */
 static int options_screen(void)
 {
-	static int sel; struct nzk_option o[O_COUNT]; int r;
-	for (int k = 0; k < O_COUNT; k++) { o[k].name = opt_names[k]; o[k].help = opt_help(k); o[k].value = opt_value; o[k].change = opt_change; }
-	r = nzk_options("Options", o, O_COUNT, &sel);
-	cfg_save();
-	return r;
+	static int tab, sel[3]; struct nzui_event ev; int r;
+	const int y0 = NZK_TAB_SUB_Y, rows = (NZK_HELP_Y - 3 - y0) / NZK_ROW_H;
+	for (;;) {
+		const int *o = opt_tab[tab]; int n = 0; struct nzk_list l;
+		while (o[n] >= 0) n++;
+		l.n = n; l.sel = sel[tab]; l.top = 0;
+		if (l.sel >= rows) l.top = l.sel - rows + 1;
+		nzk_list_fit(&l, rows);
+		nzk_begin(); nzk_title("Options", NULL);
+		nzk_tabrow(opt_tab_names, 3, tab);
+		for (int i = 0; i < rows && l.top + i < n; i++) {
+			int k = l.top + i, y = y0 + i * NZK_ROW_H, s = k == l.sel, vl; char v[80] = "";
+			opt_value(o[k], v, sizeof(v));
+			vl = nzui_cells(v);
+			if (s) nzui_rect(0, y - 1, nzui_w - 3, NZK_ROW_H, NZK_SEL);
+			nzk_text(4, y, s ? NZK_HI : NZK_TEXT, NZK_COLS - 3 - vl, opt_names[o[k]]);
+			nzk_text(nzui_w - 6 - nzui_cw * vl, y, s ? NZK_HI : NZK_LINK, NZK_COLS - 3, v);
+		}
+		nzk_scrollbar(nzui_w - 2, y0 - 1, rows * NZK_ROW_H, l.top, n, rows);
+		nzk_helpline(opt_help(o[l.sel]), tab * 100 + l.sel);
+		nzk_footer("Z/C/↵:change  ⇥:next  ⎋:back");
+		nzk_end();
+		if ((r = nzk_wait(&ev, nzk_timeout())) < 0) { cfg_save(); return -1; }
+		if (r != 1 || !ev.value) continue;
+		switch (nzk_nav(ev.key)) {
+		case NZK_NAV_UP: case NZK_NAV_DOWN: nzk_list_move(&l, nzk_nav(ev.key), rows); sel[tab] = l.sel; continue;
+		case NZK_NAV_PGUP: opt_change(o[l.sel], -1); continue;
+		case NZK_NAV_PGDN: opt_change(o[l.sel], 1); continue;
+		}
+		if (ev.value != 1) continue;
+		if (ev.key == KEY_ENTER || ev.key == KEY_SPACE) opt_change(o[l.sel], 1);
+		else if (ev.key == KEY_TAB) tab = (tab + (nzk_shift ? 2 : 1)) % 3;
+		else if (ev.key == KEY_ESC || ev.key == KEY_BACKSPACE || ev.key == KEY_O || ev.key == KEY_Q) { cfg_save(); return 0; }
+	}
 }
 
 static int help_screen(void)
 {
 	static const char *const l[] = {
 		"Lists    F/X up/down   Z/C page",
-		"         \u21B5 open   \u232B folder above",
-		"         \u21E5 Movies/IPTV   O options",
-		"Playing  Z/C seek      F/X volume",
-		"         \u2423 pause       \u238B back",
-		"         A picture shape   M mute",
-		"         N/P next/previous  I details",
-		"         T sound track  S subtitles",
+		"         ↵ open/play  ␣ add to queue",
+		"         ⌫ folder above  ⇥ next tab",
+		"Playlist D remove  ⇧D all  ⇧F/X move",
+		"         S save as .m3u  O options",
+		"Playing  Z/C seek; live: channel",
+		"         F/X volume  ␣ pause  ⎋ back",
+		"         N/P next/previous  A shape",
+		"         T sound  S subtitles  M mute",
 		"         J/K sound earlier/later",
-		"         1-9 jump to 10%-90%",
-		"         \u21B5 show/hide the bar",
+		"         1-9 jump  I info  ↵ bar",
 		"Arrow keys (Fn) work like F/X/Z/C.",
 	};
 	return nzk_help("Keys", "v" NZP_VERSION, l, (int)(sizeof(l) / sizeof(l[0])));
 }
 
 /* ---------------- playback ---------------- */
-enum { PLAY_BACK, PLAY_NEXT, PLAY_PREV, PLAY_QUIT };
+enum { PLAY_BACK, PLAY_NEXT, PLAY_PREV, PLAY_QUIT, PLAY_ENDED, PLAY_FAILED };
+enum { PF_LIST = 1,          /* played from a list: on a live stream Z/C go to the previous / next entry */
+       PF_QUEUE = 2 };       /* played from the queue: errors are not shown (the queue moves on), "move on" applies */
 
 static void draw_icon(int x, int y, enum pl_state st)
 {
@@ -225,9 +278,10 @@ static void draw_info(const struct pl_info *in)
 	nzui_text(4, y, NZK_TEXT, "buffer %.1f s  screen:%s", in->buffered, plat_output());
 }
 
-/* Play one item.  local_path is set for a file of the user (resume applies). */
-static int play(const char *url, const char *title, const char *ua, const char *ref, const char *local_path)
+/* Play one item.  A file (not a network address) resumes where it was left. */
+static int play(const char *url, const char *title, const char *ua, const char *ref, int flags)
 {
+	const char *local_path = is_url(url) ? NULL : url;
 	static uint16_t vframe[SCR_W * SCR_H];
 	struct nzui_event ev; struct pl_info in; enum pl_state st;
 	double osd_until, toast_until = 0, last_draw = 0, opened_at = 0, live_since = now_s(), retry_at = 0, start = 0;
@@ -257,12 +311,18 @@ static int play(const char *url, const char *title, const char *ua, const char *
 		if ((st == PL_ERROR || st == PL_ENDED) && !retry_at) {
 			int live = st == PL_ERROR ? is_url(url) && !local_path : in.live && in.net;
 			if (live && cfg.reconnect && fails < (played ? 5 : 1)) { fails++; retry_at = t + 1.5; }
-			else if (st == PL_ERROR) { char e[160]; snprintf(e, sizeof(e), "%s", pl_error()); pl_close(); plat_allow_idle(1); nzk_message("Cannot play", title, e); return PLAY_BACK; }
-			else { if (local_path) resume_set(local_path, 0); result = PLAY_BACK; break; }
+			else if (st == PL_ERROR) {
+				char e[160]; snprintf(e, sizeof(e), "%s", pl_error()); pl_close(); plat_allow_idle(1);
+				if (flags & PF_QUEUE) { fprintf(stderr, "nz-player: %s: %s; the queue moves on\n", title, e); return PLAY_FAILED; }
+				return nzk_message("Cannot play", title, e) < 0 ? PLAY_QUIT : PLAY_FAILED;
+			}
+			else { if (local_path) resume_set(local_path, 0); result = PLAY_ENDED; break; }
 		}
 		if (retry_at && t >= retry_at) { retry_at = 0; opened_at = 0; reconnects++; pl_close(); pl_open(url, ua, ref, 0); continue; }
 
 		pos = pl_position(); dur = pl_duration();
+		/* a live stream played from the queue gives way after the time set in Options */
+		if ((flags & PF_QUEUE) && cfg.move_on_min && dur <= 0 && st == PL_PLAYING && t - live_since >= cfg.move_on_min * 60.0) { result = PLAY_ENDED; goto leave; }
 		if (changed || t - last_draw > 0.2 || pl_sub_due()) {
 			int bar = osd_pinned || t < osd_until || st != PL_PLAYING || !in.has_video;
 			memcpy(nzui_fb, vframe, sizeof(vframe));
@@ -294,7 +354,7 @@ static int play(const char *url, const char *title, const char *ua, const char *
 			last_draw = t;
 		}
 
-		plat_allow_idle(st == PL_PAUSED);
+		plat_allow_idle(st == PL_PAUSED || (cfg.screen_off_play && st == PL_PLAYING && in.has_audio && !in.has_video));
 		r = plat_poll(&ev, wait < 1 ? 1 : wait > 100 ? 100 : wait);
 		if (r < 0) { result = PLAY_QUIT; break; }
 		if (r != 1 || !ev.value) continue;
@@ -303,6 +363,10 @@ static int play(const char *url, const char *title, const char *ua, const char *
 		case KEY_ESC: case KEY_BACKSPACE: case KEY_Q: if (ev.value == 1) goto leave; break;
 		case KEY_SPACE: if (ev.value == 1 && st != PL_OPENING) pl_pause(!pl_paused()); break;
 		case KEY_LEFT: case KEY_Z: case KEY_RIGHT: case KEY_C:
+			if ((flags & PF_LIST) && local_path == NULL && (dur <= 0 || st == PL_OPENING || st == PL_ERROR)) {   /* live (or not open yet): change channel */
+				if (ev.value == 1) { result = ev.key == KEY_LEFT || ev.key == KEY_Z ? PLAY_PREV : PLAY_NEXT; goto leave; }
+				break;
+			}
 			if (pl_seek_rel((ev.key == KEY_LEFT || ev.key == KEY_Z) ? -cfg.seek_s : cfg.seek_s) < 0 && st != PL_OPENING) TOAST("Live: cannot seek");
 			break;
 		case KEY_UP: case KEY_F: case KEY_DOWN: case KEY_X:
@@ -352,15 +416,60 @@ leave:
 #undef TOAST
 }
 
-/* ---------------- channel list ---------------- */
-static int channels_screen(const char *path)
+/* ---------------- playing a list ---------------- */
+/* Plays l from *pos.  N / P (and Z / C on a live stream) move through the list.  From the
+ * queue (PF_QUEUE) the next entry follows when one ends or cannot be played; otherwise the
+ * end of an entry ends the list.  Returns -1 if the program should leave. */
+static int play_list(struct ilist *l, int *pos, int flags)
+{
+	int fails = 0;
+	while (l->n > 0 && *pos >= 0 && *pos < l->n) {
+		struct item *it = &l->it[*pos]; int r;
+		if (flags & PF_QUEUE) queue_cur = *pos;
+		r = play(it->url, it->title, it->ua, it->ref, flags | (l->n > 1 ? PF_LIST : 0));
+		if (r == PLAY_QUIT) return -1;
+		if (r == PLAY_FAILED && (!(flags & PF_QUEUE) || ++fails >= l->n)) return 0;
+		if (r != PLAY_FAILED) fails = 0;
+		if (r == PLAY_ENDED || r == PLAY_FAILED) {
+			if (!(flags & PF_QUEUE) || *pos + 1 >= l->n) return 0;
+			(*pos)++;
+		} else if (r == PLAY_NEXT) *pos = (*pos + 1) % l->n;
+		else if (r == PLAY_PREV) *pos = (*pos + l->n - 1) % l->n;
+		else return 0;
+	}
+	return 0;
+}
+
+/* a short note in place of the path line ("3 added to the queue") */
+static char note[120]; static double note_until;
+#define NOTE(...) do { snprintf(note, sizeof(note), __VA_ARGS__); note_until = now_s() + 2.5; } while (0)
+static void sub_or_note(int y, const char *s, int keep_end)
+{
+	if (now_s() < note_until) nzk_text(4, y, NZK_HI, NZK_COLS - 1, note);
+	else nzk_subline_at(y, s, keep_end);
+}
+static int wait_ms(void)
+{
+	int t = nzk_timeout(); double left = note_until - now_s();
+	if (left > 0 && left * 1000 + 30 < t) t = (int)(left * 1000) + 30;
+	return t;
+}
+static void note_added(int n)
+{
+	if (n > 0) NOTE("%d added to the queue (%d in all)", n, queue.n);
+	else NOTE("Nothing to add");
+	queue_save();
+}
+
+/* ---------------- the entries of an .m3u ---------------- */
+static int list_view(const char *path)
 {
 	struct m3u m; struct nzui_event ev; int r, *view, nview = 0, group = -1 /* -1 group list, -2 all, >=0 one group */;
 	struct nzk_list gl = {0}, cl = {0}; const int rows = NZK_ROWS;
 	const char *base = strrchr(path, '/'); base = base ? base + 1 : path;
 	r = m3u_load(path, &m);
-	if (r == 1) { r = play(path, base, NULL, NULL, NULL); return r == PLAY_QUIT ? -1 : 0; }   /* one HLS stream */
-	if (r < 0 || !m.n) { m3u_free(&m); nzk_message("Channels", base, r < 0 ? "The file cannot be read." : "No channels found in this file."); return 0; }
+	if (r == 1) { r = play(path, base, NULL, NULL, 0); return r == PLAY_QUIT ? -1 : 0; }   /* one HLS stream */
+	if (r < 0 || !m.n) { m3u_free(&m); return nzk_message("List", base, r < 0 ? "The file cannot be read." : "Nothing to play in this file.") < 0 ? -1 : 0; }
 	if (!(view = malloc((size_t)m.n * sizeof(int)))) { m3u_free(&m); return 0; }
 	if (m.ngroups < 2) group = -2;
 	for (;;) {
@@ -372,65 +481,58 @@ static int channels_screen(const char *path)
 			l->n = nview;
 		}
 		nzk_list_fit(l, rows);
-		nzk_begin(); nzk_title("Channels", NULL);
-		if (in_groups) snprintf(hdr, sizeof(hdr), "%s: %d groups, %d channels", base, m.ngroups, m.n);
-		else snprintf(hdr, sizeof(hdr), "%s (%d)", group == -2 ? "All channels" : m.groups[group], l->n);
-		nzk_subline(hdr, 0);
+		nzk_begin(); nzk_title("List", NULL);
+		if (in_groups) snprintf(hdr, sizeof(hdr), "%s: %d groups, %d entries", base, m.ngroups, m.n);
+		else if (m.ngroups < 2) snprintf(hdr, sizeof(hdr), "%s: %d entries", base, l->n);
+		else snprintf(hdr, sizeof(hdr), "%s (%d)", group == -2 ? "All entries" : m.groups[group], l->n);
+		sub_or_note(NZK_SUB_Y, hdr, 0);
 		for (int i = 0; i < rows && l->top + i < l->n; i++) {
 			int k = l->top + i, y = NZK_LIST_Y + i * NZK_ROW_H, s = k == l->sel; char num[16];
-			if (in_groups) nzk_row(0, y, nzui_w, s, NZK_LINK, "/", k == 0 ? "All channels" : m.groups[k - 1], NULL);
+			if (in_groups) nzk_row(0, y, nzui_w, s, NZK_LINK, "/", k == 0 ? "All entries" : m.groups[k - 1], NULL);
 			else { snprintf(num, sizeof(num), "%d", k + 1); nzk_row(0, y, nzui_w, s, NZK_TEXT, NULL, m.c[view[k]].name, num); }
 		}
 		nzk_scrollbar(nzui_w - 2, NZK_LIST_Y - 1, rows * NZK_ROW_H, l->top, l->n, rows);
-		nzk_footer(in_groups ? "\u21B5:open  \u238B:back  O:options  H:keys" : "\u21B5:play  \u238B:back  O:options  H:keys");
+		nzk_footer(in_groups ? "↵:open  ␣:add to queue  ⎋:back" : "↵:play  ␣:add to queue  ⎋:back");
 		nzk_end();
-		if ((r = nzk_wait(&ev, nzk_timeout())) < 0) { free(view); m3u_free(&m); return -1; }
+		if ((r = nzk_wait(&ev, wait_ms())) < 0) goto quit;
 		if (r != 1 || !ev.value) continue;
 		if (nzk_nav(ev.key)) { nzk_list_move(l, nzk_nav(ev.key), rows); continue; }
 		if (ev.value != 1) continue;
 		if (ev.key == KEY_ENTER && l->n) {
 			if (in_groups) { group = gl.sel == 0 ? -2 : gl.sel - 1; cl.sel = cl.top = 0; }
-			else for (;;) {                      /* N / P during playback move through the list shown */
-				struct chan *c = &m.c[view[cl.sel]];
-				r = play(c->url, c->name, c->ua, c->ref, NULL);
-				if (r == PLAY_QUIT) { free(view); m3u_free(&m); return -1; }
-				if (r == PLAY_NEXT) cl.sel = (cl.sel + 1) % nview;
-				else if (r == PLAY_PREV) cl.sel = (cl.sel + nview - 1) % nview;
-				else break;
+			else {                               /* N / P (Z / C on live streams) move through the entries shown */
+				struct ilist il = {0}; int pos = cl.sel;
+				for (int i = 0; i < nview; i++) { struct chan *c = &m.c[view[i]]; if (il_add(&il, c->url, c->name, c->ua, c->ref)) break; }
+				r = il.n == nview ? play_list(&il, &pos, 0) : 0;
+				il_clear(&il);
+				if (r < 0) goto quit;
+				cl.sel = pos;
 			}
+		} else if (ev.key == KEY_SPACE && l->n) {
+			int n = 0;
+			if (in_groups) n = il_add_m3u(&queue, path, gl.sel ? m.groups[gl.sel - 1] : NULL);
+			else { struct chan *c = &m.c[view[cl.sel]]; n = !il_add(&queue, c->url, c->name, c->ua, c->ref); }
+			note_added(n);
 		} else if (ev.key == KEY_ESC || ev.key == KEY_BACKSPACE) {
 			if (!in_groups && m.ngroups >= 2) group = -1;
 			else break;
-		} else if (ev.key == KEY_O) { if (options_screen() < 0) { free(view); m3u_free(&m); return -1; } }
-		else if (ev.key == KEY_H) { if (help_screen() < 0) { free(view); m3u_free(&m); return -1; } }
+		} else if (ev.key == KEY_O) { if (options_screen() < 0) goto quit; }
+		else if (ev.key == KEY_H) { if (help_screen() < 0) goto quit; }
 	}
 	free(view); m3u_free(&m);
 	return 0;
+quit:
+	free(view); m3u_free(&m);
+	return -1;
 }
 
-/* ---------------- file selector ---------------- */
+/* ---------------- the tabs Browse and Stream ---------------- */
+enum { T_BROWSE, T_STREAM, T_PLAYLIST };
 struct ent { char *name; int dir; long long size; };
 static struct browser { char dir[512]; struct ent *e; struct nzk_list l; } br[2];   /* l.n: entries */
-static int mode;                             /* 0 movies, 1 IPTV */
+static int tab;
+static struct nzk_list ql;                   /* the list of tab Playlist */
 
-static int has_ext(const char *name, const char *list)
-{
-	const char *dot = strrchr(name, '.'); size_t n;
-	if (!dot || !dot[1]) return 0;
-	n = strlen(dot + 1);
-	for (const char *p = list; *p; ) {
-		const char *e = strchr(p, ' '); size_t l = e ? (size_t)(e - p) : strlen(p);
-		if (l == n && !strncasecmp(p, dot + 1, n)) return 1;
-		p += l; while (*p == ' ') p++;
-	}
-	return 0;
-}
-static int wanted(const char *name, int m)
-{
-	return has_ext(name, m ? "m3u m3u8" :
-		"mp4 m4v mkv webm avi mov mpg mpeg m2v ts m2ts mts wmv flv f4v 3gp ogv vob divx asf rm rmvb mxf dv nut "
-		"mp3 mp2 m4a m4b aac flac ogg oga opus wav aif aiff wma ac3 mka amr ape wv");
-}
 static int ent_cmp(const void *a, const void *b)
 {
 	const struct ent *x = a, *y = b;
@@ -439,18 +541,19 @@ static int ent_cmp(const void *a, const void *b)
 }
 static void br_free(struct browser *b) { for (int i = 0; i < b->l.n; i++) free(b->e[i].name); free(b->e); b->e = NULL; b->l.n = 0; }
 
-static void br_scan(struct browser *b, int m, const char *select)
+/* Browse: folders, playable files and lists.  Stream: the lists in its folder, nothing else. */
+static void br_scan(struct browser *b, int t, const char *select)
 {
 	DIR *d; struct dirent *de; int alloc = 0;
 	br_free(b);
-	if (!(d = opendir(b->dir))) { snprintf(b->dir, sizeof(b->dir), "/"); d = opendir(b->dir); }
+	if (!(d = opendir(b->dir)) && t == T_BROWSE) { snprintf(b->dir, sizeof(b->dir), "/"); d = opendir(b->dir); }
 	while (d && (de = readdir(d))) {
 		char p[1024]; struct stat st; struct ent e;
 		if (de->d_name[0] == '.') continue;
 		snprintf(p, sizeof(p), "%s/%s", b->dir, de->d_name);
 		if (stat(p, &st)) continue;
 		e.dir = S_ISDIR(st.st_mode); e.size = st.st_size;
-		if (!e.dir && (!S_ISREG(st.st_mode) || !wanted(de->d_name, m))) continue;
+		if (e.dir ? t != T_BROWSE : !S_ISREG(st.st_mode) || !(is_list(de->d_name) || (t == T_BROWSE && is_media(de->d_name)))) continue;
 		if (b->l.n == alloc) { struct ent *ne = realloc(b->e, (size_t)(alloc = alloc ? alloc * 2 : 64) * sizeof(*ne)); if (!ne) break; b->e = ne; }
 		if (!(e.name = strdup(de->d_name))) break;
 		b->e[b->l.n++] = e;
@@ -461,14 +564,15 @@ static void br_scan(struct browser *b, int m, const char *select)
 	for (int i = 0; select && i < b->l.n; i++) if (!strcmp(b->e[i].name, select)) b->l.sel = i;
 }
 
-static void br_up(struct browser *b, int m)
+static void br_up(struct browser *b)
 {
 	char was[256]; char *s = strrchr(b->dir, '/');
 	if (!s || !strcmp(b->dir, "/")) return;
 	snprintf(was, sizeof(was), "%s", s + 1);
 	if (s == b->dir) s[1] = 0; else *s = 0;
-	br_scan(b, m, was);
+	br_scan(b, T_BROWSE, was);
 }
+static void br_path(const struct browser *b, int i, char *p, size_t n) { snprintf(p, n, "%s%s%s", b->dir, strcmp(b->dir, "/") ? "/" : "", b->e[i].name); }
 
 static void fmt_size(char *o, size_t n, long long s)
 {
@@ -477,28 +581,145 @@ static void fmt_size(char *o, size_t n, long long s)
 	else snprintf(o, n, "%lldK", (s + 1023) >> 10);
 }
 
-static const char *const tab_names[] = { "Movies", "IPTV" };
-static void draw_browser(void)
+/* Enter on a list in Browse: view it, play it (it becomes the queue), or add it to the queue */
+static int open_list(const char *path)
 {
-	struct browser *b = &br[mode]; const int y0 = NZK_TAB_LIST_Y, rows = NZK_TAB_ROWS;
-	nzk_list_fit(&b->l, rows);
+	static const int keys[] = { KEY_ENTER, KEY_P, KEY_A };
+	struct ilist il = {0}; char l2[64]; int n, k, pos = 0;
+	const char *base = strrchr(path, '/'); base = base ? base + 1 : path;
+	{ struct m3u m; int hls = m3u_load(path, &m) == 1; m3u_free(&m); if (hls) return list_view(path); }   /* one HLS stream: it plays */
+	n = il_add_m3u(&il, path, NULL);
+	if (n < 0 || !il.n) { il_clear(&il); return nzk_message("List", base, n < 0 ? "The file cannot be read." : "Nothing to play in this file.") < 0 ? -1 : 0; }
+	snprintf(l2, sizeof(l2), il.n == 1 ? "%d entry" : "%d entries", il.n);
+	k = nzk_ask("List", base, l2, "↵:view  P:play  A:queue  ⎋:cancel", keys, 3);
+	if (k < 0) { il_clear(&il); return -1; }
+	if (k == KEY_ENTER) { il_clear(&il); return list_view(path); }
+	if (k == KEY_A) { for (int i = 0; i < il.n; i++) il_add(&queue, il.it[i].url, il.it[i].title, il.it[i].ua, il.it[i].ref); note_added(il.n); }
+	if (k == KEY_P) {                        /* the list replaces the queue and plays from its start */
+		il_clear(&queue); queue = il; il = (struct ilist){0};
+		queue_save(); ql.sel = ql.top = 0;
+		if (play_list(&queue, &pos, PF_QUEUE) < 0) return -1;
+		ql.sel = queue_cur; tab = T_PLAYLIST;
+	}
+	il_clear(&il);
+	return 0;
+}
+
+/* Enter on a file in Browse: it plays; N / P go to the next / previous playable file of the folder */
+static int play_in_folder(struct browser *b)
+{
+	struct ilist il = {0}; int pos = 0, r;
+	for (int i = 0; i < b->l.n; i++) {
+		char p[1024];
+		if (b->e[i].dir || !is_media(b->e[i].name)) continue;
+		if (i == b->l.sel) pos = il.n;
+		br_path(b, i, p, sizeof(p));
+		if (il_add(&il, p, b->e[i].name, NULL, NULL)) break;
+	}
+	r = play_list(&il, &pos, 0);
+	if (pos >= 0 && pos < il.n) for (int i = 0; i < b->l.n; i++) if (!strcmp(b->e[i].name, il.it[pos].title)) b->l.sel = i;
+	il_clear(&il);
+	return r;
+}
+
+static void streams_dir(char *out, size_t n)
+{
+	const char *e = getenv("NZP_STREAMS_DIR"), *h = getenv("HOME");
+	if (e && *e) snprintf(out, n, "%s", e); else snprintf(out, n, "%s/streams", h && *h ? h : "");
+}
+
+/* ---------------- drawing the main screen ---------------- */
+static void draw_main(void)
+{
+	char t2[32]; const char *tabs[3] = { "Browse", "Stream", t2 };
+	const int y0 = NZK_TAB_LIST_Y, rows = NZK_TAB_ROWS;
+	if (queue.n) snprintf(t2, sizeof(t2), "Playlist %d", queue.n); else snprintf(t2, sizeof(t2), "Playlist");
 	nzk_begin();
 	nzk_title("Media Player", NULL);
-	nzk_tabrow(tab_names, 2, mode);
-	nzk_subline_at(NZK_TAB_SUB_Y, b->dir, 1);   /* the folder; the end of a long path */
-	for (int i = 0; i < rows && b->l.top + i < b->l.n; i++) {
-		struct ent *e = &b->e[b->l.top + i]; int y = y0 + i * NZK_ROW_H, s = b->l.top + i == b->l.sel; char sz[12] = "";
-		if (e->dir) nzk_row(0, y, nzui_w, s, NZK_LINK, "/", e->name, NULL);
-		else { fmt_size(sz, sizeof(sz), e->size); nzk_row(0, y, nzui_w, s, NZK_TEXT, NULL, e->name, sz); }
+	nzk_tabrow(tabs, 3, tab);
+	if (tab == T_PLAYLIST) {
+		char hdr[64]; int any = queue_cur >= 0 && queue_cur < queue.n;
+		nzk_list_fit(&ql, rows);
+		snprintf(hdr, sizeof(hdr), queue.n == 1 ? "Queue: %d entry" : "Queue: %d entries", queue.n);
+		sub_or_note(NZK_TAB_SUB_Y, hdr, 0);
+		for (int i = 0; i < rows && ql.top + i < ql.n; i++) {
+			int k = ql.top + i; char num[16];
+			snprintf(num, sizeof(num), "%d", k + 1);
+			nzk_row(0, y0 + i * NZK_ROW_H, nzui_w, k == ql.sel, k == queue_cur ? NZK_LINK : NZK_TEXT, any ? (k == queue_cur ? ">" : " ") : NULL, queue.it[k].title, num);
+		}
+		if (!queue.n) {
+			nzk_text(8, y0 + 2 * NZK_ROW_H, NZK_MUTED, NZK_COLS - 2, "The queue is empty.");
+			nzk_text(8, y0 + 4 * NZK_ROW_H, NZK_MUTED, NZK_COLS - 2, "␣ in Browse or Stream adds a file,");
+			nzk_text(8, y0 + 5 * NZK_ROW_H, NZK_MUTED, NZK_COLS - 2, "a folder, a list or a stream to it.");
+		}
+		nzk_scrollbar(nzui_w - 2, y0 - 1, rows * NZK_ROW_H, ql.top, ql.n, rows);
+		nzk_footer(queue.n ? "↵:play  D:remove  ⇧F/X:move  S:save" : "⇥:next  O:options  H:keys");
+	} else {
+		struct browser *b = &br[tab]; const char *foot;
+		nzk_list_fit(&b->l, rows);
+		sub_or_note(NZK_TAB_SUB_Y, b->dir, 1);   /* the folder; the end of a long path */
+		for (int i = 0; i < rows && b->l.top + i < b->l.n; i++) {
+			struct ent *e = &b->e[b->l.top + i]; int y = y0 + i * NZK_ROW_H, s = b->l.top + i == b->l.sel; char sz[12] = "";
+			if (e->dir) nzk_row(0, y, nzui_w, s, NZK_LINK, "/", e->name, NULL);
+			else { fmt_size(sz, sizeof(sz), e->size); nzk_row(0, y, nzui_w, s, NZK_TEXT, NULL, e->name, sz); }
+		}
+		if (!b->l.n && tab == T_BROWSE) {
+			nzk_text(8, y0 + 2 * NZK_ROW_H, NZK_MUTED, NZK_COLS - 2, "Nothing to play in this folder.");
+			nzk_text(8, y0 + 4 * NZK_ROW_H, NZK_MUTED, NZK_COLS - 2, "Copy files here, e.g. with scp, or");
+			nzk_text(8, y0 + 5 * NZK_ROW_H, NZK_MUTED, NZK_COLS - 2, "press ⌫ for the folder above.");
+		} else if (!b->l.n) {
+			nzk_text(8, y0 + 2 * NZK_ROW_H, NZK_MUTED, NZK_COLS - 2, "No stream lists (.m3u) here yet.");
+			nzk_text(8, y0 + 4 * NZK_ROW_H, NZK_MUTED, NZK_COLS - 2, "Copy lists into this folder, e.g.");
+			nzk_text(8, y0 + 5 * NZK_ROW_H, NZK_MUTED, NZK_COLS - 2, "with scp; R reads it again.");
+		}
+		nzk_scrollbar(nzui_w - 2, y0 - 1, rows * NZK_ROW_H, b->l.top, b->l.n, rows);
+		foot = !b->l.n ? "⇥:next  O:options  H:keys" : b->e[b->l.sel].dir || is_list(b->e[b->l.sel].name) ?
+			"↵:open  ␣:queue  ⇥:next  O:options" : "↵:play  ␣:queue  ⇥:next  O:options";
+		nzk_footer(foot);
 	}
-	if (!b->l.n) {
-		nzk_text(8, y0 + 2 * NZK_ROW_H, NZK_MUTED, NZK_COLS - 2, mode ? "No .m3u channel lists in this folder." : "No movies in this folder.");
-		nzk_text(8, y0 + 4 * NZK_ROW_H, NZK_MUTED, NZK_COLS - 2, "Copy files here, e.g. with scp, or");
-		nzk_text(8, y0 + 5 * NZK_ROW_H, NZK_MUTED, NZK_COLS - 2, "press \u232B for the folder above.");
-	}
-	nzk_scrollbar(nzui_w - 2, y0 - 1, rows * NZK_ROW_H, b->l.top, b->l.n, rows);
-	nzk_footer(mode ? "\u21B5:open  \u21E5:next  O:options  H:keys" : "\u21B5:play  \u21E5:next  O:options  H:keys");
 	nzk_end();
+}
+
+/* ---------------- keys of the tab Playlist ---------------- */
+static int playlist_key(int key)
+{
+	ql.n = queue.n;
+	if (!queue.n) return 0;
+	if (nzk_shift && (key == KEY_F || key == KEY_UP || key == KEY_X || key == KEY_DOWN)) {   /* move the entry */
+		int to = ql.sel + (key == KEY_F || key == KEY_UP ? -1 : 1);
+		if (!il_swap(&queue, ql.sel, to)) {
+			if (queue_cur == ql.sel) queue_cur = to; else if (queue_cur == to) queue_cur = ql.sel;
+			ql.sel = to; queue_save();
+		}
+		return 0;
+	}
+	if (nzk_nav(key)) { nzk_list_move(&ql, nzk_nav(key), NZK_TAB_ROWS); return 0; }
+	if (key == KEY_ENTER) {
+		int pos = ql.sel;
+		if (play_list(&queue, &pos, PF_QUEUE) < 0) return -1;
+		if (queue_cur >= 0) ql.sel = queue_cur;
+	} else if (key == KEY_D && nzk_shift) {
+		int r = nzk_confirm("Playlist", "Remove every entry from the queue?", NULL, "remove all");
+		if (r < 0) return -1;
+		if (r) { il_clear(&queue); queue_cur = -1; ql.sel = ql.top = 0; queue_save(); }
+	} else if (key == KEY_D) {
+		il_del(&queue, ql.sel);
+		if (queue_cur == ql.sel) queue_cur = -1; else if (queue_cur > ql.sel) queue_cur--;
+		queue_save();
+	} else if (key == KEY_S) {
+		char name[96] = "", dir[600], p[800]; struct stat st; int r; const char *h = getenv("HOME");
+		snprintf(dir, sizeof(dir), "%s/playlists", h && *h ? h : "");
+		if ((r = nzk_input("Save playlist", "Name (saved in ~/playlists):", name, sizeof(name))) < 0) return -1;
+		if (!r || !name[0]) return 0;
+		for (char *c = name; *c; c++) if (*c == '/') *c = '-';
+		mkdir(dir, 0755);
+		snprintf(p, sizeof(p), "%s/%s%s", dir, name, is_list(name) ? "" : ".m3u");
+		if (!stat(p, &st) && (r = nzk_confirm("Save playlist", strrchr(p, '/') + 1, "A list of this name exists.", "replace")) <= 0) return r;
+		if (il_save_m3u(&queue, p)) NOTE("Cannot save %s", p);
+		else NOTE("Saved as ~/playlists/%s", strrchr(p, '/') + 1);
+	}
+	ql.n = queue.n;
+	return 0;
 }
 
 int main(int argc, char **argv)
@@ -507,64 +728,64 @@ int main(int argc, char **argv)
 	if (argc > 1 && (!strcmp(argv[1], "--version") || !strcmp(argv[1], "-V"))) { printf("nz-player %s\n", NZP_VERSION); return 0; }
 	cfg_load();
 	{   /* a file named "debug" in the settings folder turns on extra lines in the log */
-		char p[700]; const char *d = getenv("NZP_CONFIG_DIR");
-		if (d) snprintf(p, sizeof(p), "%s/debug", d); else snprintf(p, sizeof(p), "%s/.config/nz-player/debug", home ? home : "/tmp");
+		char p[700];
+		cfg_path(p, sizeof(p), "debug");
 		if (!access(p, F_OK)) setenv("NZP_DEBUG", "1", 0);
 	}
 	fprintf(stderr, "nz-player %s\n", NZP_VERSION);
-	for (int m = 0; m < 2; m++) {
+	{
 		struct stat st;
-		snprintf(br[m].dir, sizeof(br[m].dir), "%s", cfg.dir[m]);
-		if (!br[m].dir[0] || stat(br[m].dir, &st) || !S_ISDIR(st.st_mode)) snprintf(br[m].dir, sizeof(br[m].dir), "%s", home && *home ? home : "/");
-		if (strlen(br[m].dir) > 1 && br[m].dir[strlen(br[m].dir) - 1] == '/') br[m].dir[strlen(br[m].dir) - 1] = 0;
+		snprintf(br[0].dir, sizeof(br[0].dir), "%s", cfg.dir[0]);
+		if (!br[0].dir[0] || stat(br[0].dir, &st) || !S_ISDIR(st.st_mode)) snprintf(br[0].dir, sizeof(br[0].dir), "%s", home && *home ? home : "/");
+		if (strlen(br[0].dir) > 1 && br[0].dir[strlen(br[0].dir) - 1] == '/') br[0].dir[strlen(br[0].dir) - 1] = 0;
+		streams_dir(br[1].dir, sizeof(br[1].dir));
 	}
 	if (plat_init()) { fprintf(stderr, "nz-player: no display\n"); return 1; }
 	plat_allow_idle(1);
 	if (argc > 1) {                          /* nz-player FILE-or-URL: play it, then leave */
 		const char *b = strrchr(argv[1], '/');
-		if (has_ext(argv[1], "m3u") || (has_ext(argv[1], "m3u8") && !is_url(argv[1]))) channels_screen(argv[1]);
-		else play(argv[1], b && b[1] ? b + 1 : argv[1], NULL, NULL, is_url(argv[1]) ? NULL : argv[1]);
+		if (is_list(argv[1]) && !is_url(argv[1])) list_view(argv[1]);
+		else play(argv[1], b && b[1] ? b + 1 : argv[1], NULL, NULL, 0);
 		plat_quit();
 		return 0;
 	}
-	br_scan(&br[0], 0, NULL); br_scan(&br[1], 1, NULL);
+	queue_load();
+	br_scan(&br[0], T_BROWSE, NULL); br_scan(&br[1], T_STREAM, NULL);
+	ql.n = queue.n;
 	for (;;) {
-		struct browser *b = &br[mode];
-		draw_browser();
-		if ((r = nzk_wait(&ev, nzk_timeout())) < 0) break;
+		struct browser *b = tab == T_PLAYLIST ? NULL : &br[tab];
+		ql.n = queue.n;
+		draw_main();
+		if ((r = nzk_wait(&ev, wait_ms())) < 0) break;
 		if (r != 1 || !ev.value) continue;
+		if (ev.value == 1 && nzk_leave(ev.key)) break;   /* Q, or Esc twice */
+		if (ev.key == KEY_TAB) { if (ev.value == 1) tab = (tab + (nzk_shift ? 2 : 1)) % 3; continue; }
+		if (ev.key == KEY_O && ev.value == 1) { if (options_screen() < 0) break; continue; }
+		if (ev.key == KEY_H && ev.value == 1) { if (help_screen() < 0) break; continue; }
+		if (!b) {
+			if ((nzk_nav(ev.key) || ev.value == 1) && playlist_key(ev.key) < 0) break;
+			continue;
+		}
 		if (nzk_nav(ev.key)) { nzk_list_move(&b->l, nzk_nav(ev.key), NZK_TAB_ROWS); continue; }
 		if (ev.value != 1) continue;
-		if (nzk_leave(ev.key)) break;            /* Q, or Esc twice */
-		if (ev.key == KEY_TAB) mode = !mode;
-		else if (ev.key == KEY_BACKSPACE) br_up(b, mode);
-		else if (ev.key == KEY_R) { char *keep = b->l.n ? strdup(b->e[b->l.sel].name) : NULL; br_scan(b, mode, keep); free(keep); }
-		else if (ev.key == KEY_O) { if (options_screen() < 0) break; }
-		else if (ev.key == KEY_H) { if (help_screen() < 0) break; }
-		else if (ev.key == KEY_ENTER && b->l.n) {
+		if (ev.key == KEY_BACKSPACE && tab == T_BROWSE) br_up(b);
+		else if (ev.key == KEY_R) { char *keep = b->l.n ? strdup(b->e[b->l.sel].name) : NULL; br_scan(b, tab, keep); free(keep); }
+		else if ((ev.key == KEY_ENTER || ev.key == KEY_SPACE) && b->l.n) {
 			struct ent *e = &b->e[b->l.sel]; char p[1024];
-			snprintf(p, sizeof(p), "%s%s%s", b->dir, strcmp(b->dir, "/") ? "/" : "", e->name);
-			if (e->dir) { snprintf(b->dir, sizeof(b->dir), "%s", p); br_scan(b, mode, NULL); }
+			br_path(b, b->l.sel, p, sizeof(p));
+			if (ev.key == KEY_SPACE) note_added(e->dir ? il_add_dir(&queue, p, 0) : is_list(e->name) ? il_add_m3u(&queue, p, NULL) : !il_add(&queue, p, e->name, NULL, NULL));
+			else if (e->dir) { snprintf(b->dir, sizeof(b->dir), "%s", p); br_scan(b, tab, NULL); }
 			else {
-				snprintf(cfg.dir[mode], sizeof(cfg.dir[mode]), "%s", b->dir);
-				if (mode) { if (channels_screen(p) < 0) break; }
-				else for (;;) {                  /* N / P during playback: the next / previous file of the folder */
-					int k = b->l.sel, res;
-					e = &b->e[b->l.sel];
-					snprintf(p, sizeof(p), "%s%s%s", b->dir, strcmp(b->dir, "/") ? "/" : "", e->name);
-					res = play(p, e->name, NULL, NULL, p);
-					if (res == PLAY_QUIT) goto out;
-					if (res != PLAY_NEXT && res != PLAY_PREV) break;
-					do k = (k + (res == PLAY_NEXT ? 1 : b->l.n - 1)) % b->l.n; while (b->e[k].dir && k != b->l.sel);
-					if (k == b->l.sel) break;
-					b->l.sel = k;
-				}
+				if (tab == T_BROWSE) snprintf(cfg.dir[0], sizeof(cfg.dir[0]), "%s", b->dir);
+				if (is_list(e->name)) r = tab == T_STREAM ? list_view(p) : open_list(p);
+				else r = play_in_folder(b);
+				if (r < 0) break;
 				cfg_save();
 			}
 		}
 	}
-out:
 	cfg_save();
+	queue_save();
 	plat_quit();
 	return 0;
 }

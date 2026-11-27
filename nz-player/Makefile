@@ -1,4 +1,4 @@
-# nz-player - movie and IPTV player for NimbleZero
+# nz-player - media player for NimbleZero
 #
 #   make sim      desktop build in an SDL window (needs libsdl2-dev, libav*-dev, libasound2-dev)
 #   make          cross-compile for the device   -> ./nz-player
@@ -11,13 +11,13 @@
 #   ROOTFS         root file system of the NimbleZero image the package is for (libraries)
 #   FFMPEG_SRC     unpacked FFmpeg source of the version in that image (headers only)
 NAME    = nz-player
-VERSION = 0.3.12
+VERSION = 0.4.0
 CROSS_COMPILE ?= aarch64-linux-
 ROOTFS  ?= /path/to/rootfs
 FFMPEG_SRC ?= /path/to/ffmpeg-6.1.5
 CFLAGS  ?= -O2 -g0
 WARN    = -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -std=gnu11
-SRC     = src/main.c src/player.c src/hwdec.c src/yuv565.c src/subs.c src/audio.c src/plat.c src/m3u.c src/config.c
+SRC     = src/main.c src/player.c src/hwdec.c src/yuv565.c src/subs.c src/audio.c src/plat.c src/m3u.c src/config.c src/queue.c
 HDR     = src/nzp.h nzui/nzui.h nzui/nzui_kit.h nzui/nzui_font_ascii.h nzui/nz_keymap.h
 LIBS    = -lavformat -lavcodec -lswscale -lswresample -lavutil -lasound -lpthread -ldl -lm
 
@@ -37,8 +37,8 @@ sim: $(SRC) $(HDR)
 
 deb: $(NAME)
 	./nz-mkdeb --name $(NAME) --version $(VERSION) --exec $(NAME) --title "Media Player" \
-		--comment "Movies and IPTV" --section video \
-		--description "Movie and IPTV player: local files and .m3u channel lists" \
+		--comment "Movies, music and streams" --section video \
+		--description "Movies, music and streams: files, a queue, .m3u lists" \
 		--depends "libc6 (>= 2.38), ffmpeg, libasound2t64 | libasound2, fonts-dejavu-core"
 
 # the player with a stand-in for the GPU decoder, to test that code path on a PC

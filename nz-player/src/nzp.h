@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include "nzui_kit.h"   /* nzui.h and the shared look of NimbleZero apps (SDK) */
 
-#define NZP_VERSION "0.3.12"
+#define NZP_VERSION "0.4.0"
 #define SCR_W 320
 #define SCR_H 170
 
@@ -25,14 +25,34 @@ struct config {
 	int subs;          /* subtitles on when a video starts */
 	int sub_size;      /* 0 small, 1 normal, 2 large */
 	int hwdec;         /* decode H.264 on the GPU when the system offers it */
+	int move_on_min;   /* a live stream played from the queue gives way to the next entry after this (0: never) */
+	int screen_off_play;   /* the screen may switch off while sound without a picture plays */
 	char user_agent[160];
-	char dir[2][512];  /* last folder of each mode */
+	char dir[2][512];  /* last folder of tab Browse; [1] is no longer used */
 };
 extern struct config cfg;
 void   cfg_load(void);
 void   cfg_save(void);
 double resume_get(const char *path);
 void   resume_set(const char *path, double pos);   /* pos <= 0 forgets the entry */
+void   cfg_path(char *out, size_t n, const char *name);  /* a file in the settings folder (made if missing) */
+
+/* ---------------- lists of things to play (queue.c) ---------------- */
+struct item { char *url, *title, *ua, *ref; };
+struct ilist { struct item *it; int n, cap; };
+extern struct ilist queue;               /* tab Playlist */
+extern int queue_cur;                    /* entry of the queue playing or played last, -1 none */
+int  il_add(struct ilist *l, const char *url, const char *title, const char *ua, const char *ref);   /* 0 ok */
+void il_del(struct ilist *l, int i);
+void il_clear(struct ilist *l);
+int  il_swap(struct ilist *l, int i, int j);
+int  il_add_m3u(struct ilist *l, const char *path, const char *group);   /* added, -1 unreadable; group NULL: all */
+int  il_add_dir(struct ilist *l, const char *dir, int depth);           /* playable files, sub-folders too */
+int  il_save_m3u(const struct ilist *l, const char *path);
+int  is_media(const char *name);         /* a file name the player plays */
+int  is_list(const char *name);          /* .m3u, .m3u8 */
+void queue_load(void);
+void queue_save(void);
 
 /* ---------------- screen and keys (plat.c) ---------------- */
 int  plat_init(void);

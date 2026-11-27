@@ -16,7 +16,8 @@ $FF -f lavfi -i testsrc2=s=640x360:r=25 -f lavfi -i sine=f=440:r=48000 -t 90 -c:
 $FF -f lavfi -i testsrc=s=320x240:r=25 -t 4 -c:v mpeg4 -q:v 5 "$W/home/b-silent.avi" || exit 2
 $FF -f lavfi -i sine=f=440:r=44100 -t 5 -c:a mp2 "$W/home/c-sound.mp2" || exit 2
 printf '#EXTM3U\n#EXTINF:-1 group-title="One",First, with comma\na-movie.mkv\n#EXTINF:-1 tvg-name="Second" group-title="Two",\nb-silent.avi\n#EXTINF:-1 group-title="Two",Gone\nmissing.ts\n' > "$W/home/list.m3u"
-export NZP_HEADLESS=1 NZP_AUDIO=none NZP_CONFIG_DIR="$W/cfg" HOME="$W/home"
+mkdir -p "$W/streams"; sed 's|^\([a-z]\)|../home/\1|' "$W/home/list.m3u" > "$W/streams/list.m3u"
+export NZP_HEADLESS=1 NZP_AUDIO=none NZP_CONFIG_DIR="$W/cfg" HOME="$W/home" NZP_STREAMS_DIR="$W/streams"
 fail=0; n=0
 run() { NZP_KEYS="$1" timeout 60 "$@" 2>"$W/log"; }
 ok() { n=$((n + 1)); if eval "$2"; then echo "ok   $n $1"; else echo "FAIL $n $1"; fail=1; sed 's/^/     | /' "$W/log" | tail -5; fi; }
@@ -35,14 +36,25 @@ K="down,down,enter,wait:6000,shot:$W/4.ppm,wait:100"
 NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
 ok "silent clip plays to its end and returns to the selector" "[ $rc -eq 0 ] && [ $(colours "$W/4.ppm") -lt 40 ]"
 
-K="down,down,down,enter,wait:1500,up,up,wait:300,esc,o,down,down,down,right,esc,wait:100"
+K="down,down,down,enter,wait:1500,up,up,wait:300,esc,o,tab,tab,down,down,right,esc,wait:100"
 NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
 ok "sound-only file; volume and options are saved" "[ $rc -eq 0 ] && grep -q '^volume=90\$' '$W/cfg/config' && grep -q '^scaler=0\$' '$W/cfg/config'"
 
-# IPTV mode: list.m3u -> groups (All, One, Two) -> Two -> "Second" plays; then "Gone" gives an error screen
-K="tab,down,enter,down,down,enter,shot:$W/5.ppm,enter,wait:2000,shot:$W/6.ppm,esc,down,enter,wait:1500,shot:$W/7.ppm,enter,esc,esc,wait:100"
+# tab Stream: list.m3u -> groups (All, One, Two) -> Two -> "Second" plays; then "Gone" gives an error screen
+K="tab,enter,down,down,enter,shot:$W/5.ppm,enter,wait:2000,shot:$W/6.ppm,esc,down,enter,wait:1500,shot:$W/7.ppm,enter,esc,esc,wait:100"
 NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
 ok "channel list: groups, play an entry, error for a missing one" "[ $rc -eq 0 ] && [ $(colours "$W/6.ppm") -gt 100 ] && [ $(colours "$W/7.ppm") -lt 40 ] && grep -q 'Cannot open' '$W/log'"
+
+# the queue: Space adds two files, tab Playlist plays them one after the other, S saves it
+mkdir -p "$W/q" "$W/cfgq"; cp "$W/home/b-silent.avi" "$W/home/c-sound.mp2" "$W/home/list.m3u" "$W/home/a-movie.mkv" "$W/q/"
+printf '#EXTM3U\n#EXTINF:-1,Gone\nmissing.ts\n#EXTINF:-1,Second\nb-silent.avi\n' > "$W/q/z.m3u"
+K="down,space,down,space,tab,tab,shot:$W/q1.ppm,enter,wait:12000,shot:$W/q2.ppm,s,m,y,enter,wait:100"
+HOME="$W/q" NZP_CONFIG_DIR="$W/cfgq" NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
+ok "queue: two files added, played one after the other, saved" "[ $rc -eq 0 ] && [ \$(grep -c '^[^#]' '$W/cfgq/queue.m3u') -eq 2 ] && [ \$(grep -c 'nz-player: .*, file, ' '$W/log') -eq 2 ] && [ \$(colours $W/q2.ppm) -lt 40 ] && grep -q c-sound.mp2 '$W/q/playlists/my.m3u'"
+# Enter on a list in Browse: A adds its two entries to the queue; P makes it the queue and plays it (the missing one is passed over)
+K="down,down,down,down,down,enter,a,wait:100,enter,p,wait:9000,shot:$W/q3.ppm,esc,wait:100"
+HOME="$W/q" NZP_CONFIG_DIR="$W/cfgq" NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
+ok "list in Browse: add to queue, then play it as the queue" "[ $rc -eq 0 ] && [ \$(grep -c '^[^#]' '$W/cfgq/queue.m3u') -eq 2 ] && grep -q 'the queue moves on' '$W/log' && [ \$(colours $W/q3.ppm) -lt 40 ]"
 
 # The GPU code path of the player, with the stand-in decoder of tests/hwdec_fake.c ("make fake"):
 #   NZP_TEST_FAKE=1 tests/run-tests.sh ./nz-player-fake
