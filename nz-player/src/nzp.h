@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include "nzui.h"
 
-#define NZP_VERSION "0.3.9"
+#define NZP_VERSION "0.3.10"
 #define SCR_W 320
 #define SCR_H 170
 
