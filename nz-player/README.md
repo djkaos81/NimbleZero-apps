@@ -65,6 +65,26 @@ from -6, red from -1 dB). The choice is kept. The visualizers follow the sound b
 second, and nothing is drawn while the screen is off. The title bar shows the position in
 the queue or folder ("3/12").
 
+**Tracker, console and C64 music** (since 0.5.0). Browse shows these files beside the
+others, and they play, queue, seek and visualize like any sound file:
+
+| Kind | Formats | Library |
+|---|---|---|
+| Tracker modules | MOD, XM, IT, S3M, MPTM, MED, OKT, 669, ULT, UMX and about 40 more | libopenmpt 0.7.13 |
+| Game consoles | NSF, NSFE (NES), SPC (SNES), VGM, VGZ, GYM (Sega and others), GBS (Game Boy), HES (PC Engine), KSS (MSX), AY (ZX Spectrum), SAP (Atari) | libgme 0.6.5 |
+| Commodore 64 | SID (PSID, RSID) | libsidplayfp 2.16.1 (reSID) |
+
+The music is computed while it plays (48 kHz stereo). A file with several songs (an NSF
+holds a whole game's music, a SID often has sub-tunes) plays them one after another; **N**
+and **P** go to the next and previous song of the file before moving on to the next file,
+and Now Playing shows "Track 3 of 12". Music that would repeat forever gets a length: the
+one the file gives, else two loops or 2:30 for console music (libgme), 3:00 for SID, and
+fades out at the end. SID lengths come from the High Voltage SID Collection's
+`Songlengths.md5` if it is found (`~/.config/nz-player/`, or beside the tune or in a folder
+above it, as in an unpacked HVSC). Seeking in a SID tune works by playing it through
+silently and can take a moment. The pattern view for modules and the voice view for chip
+music are planned.
+
 Streams can be queued too. A live stream from the queue plays until you move on (N, or Z / C)
 or until the time set in "Queued streams move on" has passed; when it ends or fails (after
 the reconnect attempts), the queue goes on. On a live stream played from a list or the
@@ -358,7 +378,7 @@ screen-off timer while paused; 1080p at 59.94 frames a second with 0.1.1.
 ## Building
 
 Desktop simulator (Debian/Ubuntu: `libsdl2-dev libavformat-dev libavcodec-dev
-libswscale-dev libswresample-dev libasound2-dev`):
+libswscale-dev libswresample-dev libasound2-dev libopenmpt-dev libgme-dev libsidplayfp-dev`):
 
     make sim && ./nz-player-sim            # 3x window, PC keyboard
     make check                             # also builds nz-player-fake (stand-in GPU decoder)
@@ -368,13 +388,19 @@ libraries, so the build takes them from elsewhere:
 
     make CROSS_COMPILE=~/nz-sdk/bin/aarch64-linux- \
          ROOTFS=/path/to/rootfs-of-nimblezero-v0.1.0 \
-         FFMPEG_SRC=/path/to/ffmpeg-6.1.5
-    make deb CROSS_COMPILE=... ROOTFS=... FFMPEG_SRC=...
+         FFMPEG_SRC=/path/to/ffmpeg-7.1.5 MUSIC=/path/to/music
+    make deb CROSS_COMPILE=... ROOTFS=... FFMPEG_SRC=... MUSIC=...
 
 - `ROOTFS`: the second partition of the image, unpacked
   (`debugfs -R "rdump / rootfs" root.ext`); only its libraries are used, for linking.
-- `FFMPEG_SRC`: `ffmpeg-6.1.5.tar.xz` from the NimbleZero source archive, unpacked; only
+- `FFMPEG_SRC`: the FFmpeg source of the package set (7.1.5 for set 0.2), unpacked; only
   its header files are used.
+- `MUSIC`: `include/` with the headers of libopenmpt 0.7.13 (`libopenmpt/libopenmpt.h`,
+  `libopenmpt_config.h`, `libopenmpt_version.h` from its source), libgme 0.6.5 (`gme/gme.h`)
+  and libsidplayfp 2.16.1 (`sidplayfp/`), and `lib/` with `libgme.so*` and
+  `libsidplayfp.so*` from the packages `nz-lib-libgme` and `nz-lib-libsidplayfp` (or built
+  with `source-info/sources-added/nimblezero-music-libs/` of package set 0.2 in
+  NimbleZero-dependencies, which makes those packages).
 
 `nz-mkdeb` here is a copy of the SDK's `tools/nz-mkdeb` (since SDK commit 95e49ba it
 writes the Store's fields `NZ-Title`, `Section` and `Description`).
@@ -384,11 +410,12 @@ Test hooks, any build: `NZP_HEADLESS=1` (no screen or keyboard),
 screenshots), `NZP_AUDIO=pulse|alsa|none`, `NZP_CONFIG_DIR`, `NZP_DEBUG=1`,
 `NZP_STREAMS_DIR` (folder of tab Stream), `NZP_AUDIO_DUMP=file` (every sample written to
 the sound output, with silence wherever the output would have run dry: the gapless test
-checks its length). `tests/run-tests.sh` has 15 checks since 0.4.2.
+checks its length). `tests/run-tests.sh` has 16 checks since 0.5.0 (`tests/media/`: a
+small MOD and a two-song SID made for the tests).
 
 ## Not in this version
 
 Hardware decoding of HEVC (the chip decodes H.264 and MPEG-4 only), teletext subtitles,
 a way to type in a stream address on the device, favourites, programme guide (EPG),
-playlists that repeat or shuffle. Tracker, chiptune, SID and xSF formats, with
-their own visualizers (pattern view, chip voices) (planned).
+playlists that repeat or shuffle. PSF, 2SF, GSF and USF (planned, in a library
+of their own), pattern view and chip voice view (planned).

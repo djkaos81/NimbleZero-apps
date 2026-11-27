@@ -74,6 +74,13 @@ K="enter,wait:1500,shot:$W/np1.ppm,v,wait:1000,shot:$W/np2.ppm,esc,wait:100"
 HOME="$W/np" NZP_CONFIG_DIR="$W/cfgnp" NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
 ok "Now Playing: cover art, then the spectrum" "[ $rc -eq 0 ] && [ \$(colours $W/np1.ppm) -gt 60 ] && [ \$(colours $W/np2.ppm) -lt 40 ] && grep -q '^viz=1' '$W/cfgnp/config'"
 
+# computed music: a tracker module (libopenmpt) plays to its end; a SID tune with two songs
+# (libsidplayfp): N goes to the second song of the file
+mkdir -p "$W/mus" "$W/cfgm"; cp "$(dirname "$0")/media/scale.mod" "$(dirname "$0")/media/tone.sid" "$W/mus/"
+K="enter,wait:10000,shot:$W/m1.ppm,down,enter,wait:5000,n,wait:3000,shot:$W/m2.ppm,esc,wait:100"
+HOME="$W/mus" NZP_CONFIG_DIR="$W/cfgm" NZP_AUDIO_DUMP="$W/m.pcm" NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
+ok "tracker module to its end, SID tune: next song of the file" "[ $rc -eq 0 ] && grep -q 'ProTracker.*, file, 8 s' '$W/log' && [ \$(grep -c 'C64 SID: picture none' '$W/log') -eq 2 ] && [ \$(colours $W/m1.ppm) -lt 40 ] && [ \$(stat -c %s '$W/m.pcm') -gt 1500000 ]"
+
 # The GPU code path of the player, with the stand-in decoder of tests/hwdec_fake.c ("make fake"):
 #   NZP_TEST_FAKE=1 tests/run-tests.sh ./nz-player-fake
 # subtitles: a file next to the video (Windows-1252, to test the conversion) and a track inside it

@@ -86,7 +86,7 @@ static int has_ext(const char *name, const char *list)
 int is_list(const char *name) { return has_ext(name, "m3u m3u8"); }
 int is_media(const char *name)
 {
-	return has_ext(name,
+	return synth_kind(name) || has_ext(name,
 		"mp4 m4v mkv webm avi mov mpg mpeg m2v ts m2ts mts wmv flv f4v 3gp ogv vob divx asf rm rmvb mxf dv nut "
 		"mp3 mp2 m4a m4b aac flac ogg oga opus wav aif aiff wma ac3 mka amr ape wv");
 }

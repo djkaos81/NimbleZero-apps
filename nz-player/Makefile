@@ -10,20 +10,26 @@
 #   CROSS_COMPILE  prefix of the cross compiler            (SDK: .../bin/aarch64-linux-)
 #   ROOTFS         root file system of the NimbleZero image the package is for (libraries)
 #   FFMPEG_SRC     unpacked FFmpeg source of the version in that image (headers only)
+#   MUSIC          headers (include/) and libraries (lib/) of libopenmpt, libgme and
+#                  libsidplayfp as in the package set, where ROOTFS lacks them
 NAME    = nz-player
-VERSION = 0.4.2
+VERSION = 0.5.0
 CROSS_COMPILE ?= aarch64-linux-
 ROOTFS  ?= /path/to/rootfs
 FFMPEG_SRC ?= /path/to/ffmpeg-6.1.5
+MUSIC   ?= /path/to/music
 CFLAGS  ?= -O2 -g0
 WARN    = -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -std=gnu11
-SRC     = src/main.c src/player.c src/hwdec.c src/yuv565.c src/subs.c src/audio.c src/plat.c src/m3u.c src/config.c src/queue.c src/viz.c
-HDR     = src/nzp.h nzui/nzui.h nzui/nzui_kit.h nzui/nzui_font_ascii.h nzui/nz_keymap.h
+SRC     = src/main.c src/player.c src/hwdec.c src/yuv565.c src/subs.c src/audio.c src/plat.c src/m3u.c src/config.c src/queue.c src/viz.c src/synth.c
+CXXSRC  = src/synth_sid.cpp
+HDR     = src/nzp.h src/synth.h nzui/nzui.h nzui/nzui_kit.h nzui/nzui_font_ascii.h nzui/nz_keymap.h
+MLIBS   = -lopenmpt -lgme -lsidplayfp -lstdc++
 LIBS    = -lavformat -lavcodec -lswscale -lswresample -lavutil -lasound -lpthread -ldl -lm
 
-$(NAME): $(SRC) $(HDR) build/include/libavutil/avconfig.h
-	$(CROSS_COMPILE)gcc $(CFLAGS) $(WARN) -Inzui -Ibuild/include -I$(FFMPEG_SRC) -o $@ $(SRC) \
-		-L$(ROOTFS)/usr/lib -Wl,-rpath-link=$(ROOTFS)/usr/lib:$(ROOTFS)/lib $(LIBS)
+$(NAME): $(SRC) $(CXXSRC) $(HDR) build/include/libavutil/avconfig.h
+	$(CROSS_COMPILE)g++ $(CFLAGS) -Wall -Isrc -I$(MUSIC)/include -c -o build/synth_sid.o $(CXXSRC)
+	$(CROSS_COMPILE)gcc $(CFLAGS) $(WARN) -Inzui -Ibuild/include -I$(FFMPEG_SRC) -I$(MUSIC)/include -o $@ $(SRC) build/synth_sid.o \
+		-L$(ROOTFS)/usr/lib -L$(MUSIC)/lib -Wl,-rpath-link=$(ROOTFS)/usr/lib:$(ROOTFS)/lib:$(MUSIC)/lib $(MLIBS) $(LIBS)
 	$(CROSS_COMPILE)strip $@
 
 # the one public FFmpeg header that its configure script generates
@@ -31,20 +37,22 @@ build/include/libavutil/avconfig.h:
 	mkdir -p build/include/libavutil
 	printf '#ifndef AVUTIL_AVCONFIG_H\n#define AVUTIL_AVCONFIG_H\n#define AV_HAVE_BIGENDIAN 0\n#define AV_HAVE_FAST_UNALIGNED 1\n#endif\n' > $@
 
-sim: $(SRC) $(HDR)
-	$(CC) -O1 -g $(WARN) -DNZUI_SDL -Inzui $$(sdl2-config --cflags) $$(pkg-config --cflags libavformat libavcodec libswscale libswresample libavutil alsa) \
-		-o $(NAME)-sim $(SRC) $$(sdl2-config --libs) $$(pkg-config --libs libavformat libavcodec libswscale libswresample libavutil alsa) -lpthread -ldl -lm
+PCLIBS  = libavformat libavcodec libswscale libswresample libavutil alsa libopenmpt libgme libsidplayfp
+sim: $(SRC) $(CXXSRC) $(HDR)
+	mkdir -p build && $(CXX) -O1 -g -Wall -Isrc $$(pkg-config --cflags libsidplayfp) -c -o build/synth_sid-host.o $(CXXSRC)
+	$(CC) -O1 -g $(WARN) -DNZUI_SDL -Inzui $$(sdl2-config --cflags) $$(pkg-config --cflags $(PCLIBS)) \
+		-o $(NAME)-sim $(SRC) build/synth_sid-host.o $$(sdl2-config --libs) $$(pkg-config --libs $(PCLIBS)) -lstdc++ -lpthread -ldl -lm
 
 deb: $(NAME)
 	./nz-mkdeb --name $(NAME) --version $(VERSION) --exec $(NAME) --title "Media Player" \
 		--comment "Movies, music and streams" --section video \
 		--description "Movies, music and streams: files, a queue, .m3u lists" \
-		--depends "libc6 (>= 2.38), ffmpeg, libasound2t64 | libasound2, fonts-dejavu-core"
+		--depends "libc6 (>= 2.38), ffmpeg, libasound2t64 | libasound2, fonts-dejavu-core, libopenmpt0t64 | libopenmpt0, libgme0, libsidplayfp6"
 
 # the player with a stand-in for the GPU decoder, to test that code path on a PC
-fake: $(SRC) $(HDR) tests/hwdec_fake.c
-	$(CC) -O1 -g $(WARN) -DNZUI_SDL -Inzui -Isrc $$(sdl2-config --cflags) $$(pkg-config --cflags libavformat libavcodec libswscale libswresample libavutil alsa) \
-		-o $(NAME)-fake $(filter-out src/hwdec.c,$(SRC)) tests/hwdec_fake.c $$(sdl2-config --libs) $$(pkg-config --libs libavformat libavcodec libswscale libswresample libavutil alsa) -lpthread -ldl -lm
+fake: sim tests/hwdec_fake.c
+	$(CC) -O1 -g $(WARN) -DNZUI_SDL -Inzui -Isrc $$(sdl2-config --cflags) $$(pkg-config --cflags $(PCLIBS)) \
+		-o $(NAME)-fake $(filter-out src/hwdec.c,$(SRC)) build/synth_sid-host.o tests/hwdec_fake.c $$(sdl2-config --libs) $$(pkg-config --libs $(PCLIBS)) -lstdc++ -lpthread -ldl -lm
 
 check: sim fake
 	tests/run-tests.sh ./$(NAME)-sim

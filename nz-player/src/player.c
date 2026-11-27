@@ -207,7 +207,7 @@ static int gapless_change_over(void)
 	P.clk_pts = NAN; P.pos_hint = 0; P.skip_until = NAN;
 	pthread_cond_broadcast(&cv);
 	pthread_mutex_unlock(&mx);
-	avformat_close_input(&old);
+	synth_close_input(&old);
 	fprintf(stderr, "nz-player: gapless: now playing the next file\n");
 	return 1;
 }
@@ -799,9 +799,15 @@ static int open_input(void)
 		av_dict_set(&o, "protocol_whitelist", "file,http,https,tcp,tls,crypto,data", 0);
 		av_dict_set(&o, "allowed_extensions", "ALL", 0);
 	}
-	r = avformat_open_input(&P.ic, P.url, NULL, &o);
-	av_dict_free(&o);
-	if (r < 0) { P.ic = NULL; set_err("Cannot open", r); return -1; }
+	if (synth_kind(P.url)) {                 /* tracker, console or SID music: rendered sound */
+		char e[120];
+		av_dict_free(&o);
+		if ((r = synth_avio_open(&P.ic, P.url, e, sizeof(e))) < 0) { P.ic = NULL; set_err(e, 0); return -1; }
+	} else {
+		r = avformat_open_input(&P.ic, P.url, NULL, &o);
+		av_dict_free(&o);
+		if (r < 0) { P.ic = NULL; set_err("Cannot open", r); return -1; }
+	}
 	P.ic->flags |= AVFMT_FLAG_GENPTS;
 	if ((r = avformat_find_stream_info(P.ic, NULL)) < 0) { set_err("Unknown format", r); return -1; }
 
@@ -871,8 +877,10 @@ static int open_input(void)
 	}
 	if (cfg.subs && P.n_subs + P.n_sub_files > 0) select_sub(P.n_sub_files ? P.n_subs : 0);   /* a file next to the video first */
 	choose_discard();
-	fprintf(stderr, "nz-player: %s: picture %s %dx%d, sound %s, %s, %.0f s\n", P.ic->iformat->name, v >= 0 ? P.vcodec : "none", P.vw, P.vh,
+	{ AVDictionaryEntry *nf = av_dict_get(P.ic->metadata, "nz_format", NULL, 0);
+	fprintf(stderr, "nz-player: %s: picture %s %dx%d, sound %s, %s, %.0f s\n", nf ? nf->value : P.ic->iformat->name, v >= 0 ? P.vcodec : "none", P.vw, P.vh,
 		a >= 0 ? avcodec_get_name(P.ic->streams[a]->codecpar->codec_id) : "none", P.live ? "live" : "file", P.duration);
+	}
 
 	if (P.start_pos > 1 && P.seekable && P.start_pos < P.duration - 5)
 		if (avformat_seek_file(P.ic, -1, INT64_MIN, (int64_t)((P.start_time + P.start_pos) * AV_TIME_BASE), INT64_MAX, 0) >= 0) {
@@ -904,13 +912,14 @@ static AVFormatContext *open_next(const char *url, int *a_out)
 	AVFormatContext *ic = avformat_alloc_context(); int a, v;
 	if (!ic) return NULL;
 	ic->interrupt_callback.callback = int_cb;
-	if (avformat_open_input(&ic, url, NULL, NULL) < 0) return NULL;
+	if (synth_kind(url)) { char e[120]; if (synth_avio_open(&ic, url, e, sizeof(e)) < 0) return NULL; }
+	else if (avformat_open_input(&ic, url, NULL, NULL) < 0) return NULL;
 	ic->flags |= AVFMT_FLAG_GENPTS;
-	if (avformat_find_stream_info(ic, NULL) < 0) { avformat_close_input(&ic); return NULL; }
+	if (avformat_find_stream_info(ic, NULL) < 0) { synth_close_input(&ic); return NULL; }
 	v = av_find_best_stream(ic, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
 	if (v >= 0 && (ic->streams[v]->disposition & AV_DISPOSITION_ATTACHED_PIC)) v = -1;
 	a = av_find_best_stream(ic, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
-	if (v >= 0 || a < 0 || !avcodec_find_decoder(ic->streams[a]->codecpar->codec_id)) { avformat_close_input(&ic); return NULL; }
+	if (v >= 0 || a < 0 || !avcodec_find_decoder(ic->streams[a]->codecpar->codec_id)) { synth_close_input(&ic); return NULL; }
 	*a_out = a;
 	return ic;
 }
@@ -920,7 +929,7 @@ static void close_pending(void)              /* mutex held; gives up a change-ov
 	if (!ic) return;
 	P.pend_ic = NULL;
 	snprintf(P.next_url, sizeof(P.next_url), "%s", P.pend_url);   /* tried again at the end */
-	pthread_mutex_unlock(&mx); avformat_close_input(&ic); pthread_mutex_lock(&mx);
+	pthread_mutex_unlock(&mx); synth_close_input(&ic); pthread_mutex_lock(&mx);
 }
 
 static void *read_thread(void *arg)
@@ -996,7 +1005,7 @@ static void *read_thread(void *arg)
 			}
 			fprintf(stderr, "nz-player: gapless: %s does not follow without a pause (not a sound file, or unreadable)\n", url);
 			av_packet_free(&m);
-			if (nic) { pthread_mutex_unlock(&mx); avformat_close_input(&nic); pthread_mutex_lock(&mx); }
+			if (nic) { pthread_mutex_unlock(&mx); synth_close_input(&nic); pthread_mutex_lock(&mx); }
 			if (P.abort || P.seek_req) { pthread_mutex_unlock(&mx); continue; }
 		}
 		if (r < 0) {
@@ -1078,8 +1087,8 @@ void pl_close(void)
 	P.has_read = P.has_audio = P.has_video = 0;
 	q_flush(&P.aq); q_flush(&P.vq);
 	sub_stop();
-	if (P.ic) avformat_close_input(&P.ic);
-	if (P.pend_ic) avformat_close_input(&P.pend_ic);
+	if (P.ic) synth_close_input(&P.ic);
+	if (P.pend_ic) synth_close_input(&P.pend_ic);
 	av_freep(&P.pq);
 	P.opened = 0; P.pq_n = 0;
 }
@@ -1130,7 +1139,7 @@ void pl_meta(struct pl_meta *m)
 	char *dst[5] = { m->title, m->artist, m->album, m->track, m->date };
 	memset(m, 0, sizeof(*m));
 	pthread_mutex_lock(&mx);
-	for (int k = 0; P.ic && k < 5; k++) {
+	for (int k = 0; P.opened && P.ic && k < 5; k++) {
 		AVDictionaryEntry *e = av_dict_get(P.ic->metadata, key[k], NULL, 0);
 		if (!e && P.a_idx >= 0) e = av_dict_get(P.ic->streams[P.a_idx]->metadata, key[k], NULL, 0);
 		if (!e && k == 1) e = av_dict_get(P.ic->metadata, "album_artist", NULL, 0);
@@ -1300,6 +1309,14 @@ int pl_cycle_audio(void)
 void pl_info(struct pl_info *i)
 {
 	memset(i, 0, sizeof(*i));
+	pthread_mutex_lock(&mx);
+	if (P.opened && P.ic) {                  /* computed music: its format and songs (synth.c) */
+		AVDictionaryEntry *e = av_dict_get(P.ic->metadata, "nz_format", NULL, 0);
+		if (e) snprintf(i->format, sizeof(i->format), "%s", e->value);
+		if ((e = av_dict_get(P.ic->metadata, "nz_song", NULL, 0))) i->song = atoi(e->value);
+		if ((e = av_dict_get(P.ic->metadata, "nz_songs", NULL, 0))) i->songs = atoi(e->value);
+	}
+	pthread_mutex_unlock(&mx);
 	pthread_mutex_lock(&mx);
 	snprintf(i->vcodec, sizeof(i->vcodec), "%s", P.vcodec); snprintf(i->acodec, sizeof(i->acodec), "%s", P.acodec);
 	snprintf(i->alang, sizeof(i->alang), "%s", P.alang); snprintf(i->sink, sizeof(i->sink), "%s", P.sink);

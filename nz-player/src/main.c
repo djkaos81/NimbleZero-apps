@@ -274,7 +274,7 @@ static void draw_info(const struct pl_info *in)
 		else nzui_text(4, y, NZK_TEXT, "%s %dx%d %.4g fps", in->vcodec, in->w, in->h, in->fps);
 		y += INFO_LH;
 	}
-	if (in->has_audio) nzui_text(4, y, NZK_TEXT, "%s %d Hz %d ch  out:%s", in->acodec, in->rate, in->channels, in->sink), y += INFO_LH;
+	if (in->has_audio) nzui_text(4, y, NZK_TEXT, "%s %d Hz %d ch  out:%s", in->format[0] ? in->format : in->acodec, in->rate, in->channels, in->sink), y += INFO_LH;
 	if (in->has_video) {
 		nzui_text(4, y, NZK_TEXT, "shown %.0f/s decoded %.0f/s", fps_out, fps_dec), y += INFO_LH;
 		nzui_text(4, y, in->dropped ? NZK_HI : NZK_TEXT, "skipped: late %lu, screen %lu", in->dropped_late, in->dropped_disp), y += INFO_LH;
@@ -293,7 +293,8 @@ static void np_format(char *b, size_t n, const struct pl_info *in)
 	char codec[24]; int i;
 	for (i = 0; in->acodec[i] && i < 23; i++) codec[i] = (char)(in->acodec[i] >= 'a' && in->acodec[i] <= 'z' ? in->acodec[i] - 32 : in->acodec[i]);
 	codec[i] = 0;
-	if (in->rate > 0) snprintf(b, n, "%s  %.1f kHz  %s", codec, in->rate / 1000.0, in->channels == 1 ? "mono" : in->channels == 2 ? "stereo" : "surround");
+	if (in->format[0]) snprintf(b, n, "%s", in->format);   /* computed music */
+	else if (in->rate > 0) snprintf(b, n, "%s  %.1f kHz  %s", codec, in->rate / 1000.0, in->channels == 1 ? "mono" : in->channels == 2 ? "stereo" : "surround");
 	else snprintf(b, n, "%s", codec);
 }
 
@@ -334,7 +335,11 @@ static void draw_now_playing(const char *name, const struct pl_meta *m, const st
 /* Play one item.  A file (not a network address) resumes where it was left. */
 static int play(const char *url, const char *title, const char *ua, const char *ref, int flags, const char *next)
 {
-	const char *local_path = is_url(url) ? NULL : url;
+	const char *local_path = is_url(url) || synth_kind(url) ? NULL : url;   /* resume: not for computed music */
+	char song_url[1100]; int song = 0;      /* computed music with several songs: the one playing (1..) */
+#define OPEN_SONG(k) do { const char *h_ = strstr(url, "#nzsong="); \
+		snprintf(song_url, sizeof(song_url), "%.*s#nzsong=%d", h_ ? (int)(h_ - url) : (int)strlen(url), url, (k)); \
+		song = (k); pl_close(); pl_open(song_url, NULL, NULL, 0); osd_until = now_s() + 4; opened_at = 0; next_set = 0; } while (0)
 	static uint16_t vframe[SCR_W * SCR_H];
 	struct nzui_event ev; struct pl_info in; enum pl_state st;
 	static uint16_t cover[COVER * COVER]; static struct pl_meta meta; int have_cover = -1; double meta_at = 0;
@@ -346,7 +351,9 @@ static int play(const char *url, const char *title, const char *ua, const char *
 	memset(vframe, 0, sizeof(vframe));
 	plat_allow_idle(0);
 	if (!(flags & PF_CONTINUE)) { pl_open(url, ua, ref, start); track = 0; }
-	pl_set_next(cfg.gapless && (flags & PF_QUEUE) && next && is_media(next) ? next : NULL);
+	/* gapless: what follows; for computed music once it is known that this is its last song */
+	const char *gl_next = cfg.gapless && (flags & PF_QUEUE) && next && is_media(next) ? next : NULL; int next_set = 0;
+	if (!synth_kind(url)) { pl_set_next(gl_next); next_set = 1; }
 	osd_until = now_s() + 4;
 	if (start > 1) { char t[16]; fmt_time(t, sizeof(t), start, start >= 3600); snprintf(toast, sizeof(toast), "Resumed at %s  0:restart", t); toast_until = now_s() + 4; resumed = 1; }
 #define TOAST(...) do { snprintf(toast, sizeof(toast), __VA_ARGS__); toast_until = now_s() + 1.8; } while (0)
@@ -361,6 +368,7 @@ static int play(const char *url, const char *title, const char *ua, const char *
 		if (in.hw_fails > hw_fails_seen) { TOAST("GPU decoder failed: software"); toast_until = now_s() + 5.0; }
 		if (in.hw_lowmem && !lowmem_told) { TOAST("Need %dMB VRAM for HW decode: Using SW", HW_MIN_GPU_MB);   /* 38 characters: the most one line holds */ toast_until = now_s() + 6.0; lowmem_told = 1; }   /* once per start of the player */
 		hw_fails_seen = in.hw_fails;
+		if (!next_set && st != PL_OPENING && st != PL_ERROR) { pl_set_next(in.songs <= 1 || in.song >= in.songs ? gl_next : NULL); next_set = 1; }
 		if (pl_track() != track) {           /* gapless: the next entry plays already */
 			if (local_path) resume_set(local_path, 0);
 			return PLAY_GAPLESS;
@@ -376,6 +384,7 @@ static int play(const char *url, const char *title, const char *ua, const char *
 				if (flags & PF_QUEUE) { fprintf(stderr, "nz-player: %s: %s; the queue moves on\n", title, e); return PLAY_FAILED; }
 				return nzk_message("Cannot play", title, e) < 0 ? PLAY_QUIT : PLAY_FAILED;
 			}
+			else if (in.songs > 1 && in.song < in.songs) { OPEN_SONG(in.song + 1); continue; }   /* the next song of the file */
 			else { if (local_path) resume_set(local_path, 0); result = PLAY_ENDED; break; }
 		}
 		if (retry_at && t >= retry_at) { retry_at = 0; opened_at = 0; reconnects++; pl_close(); pl_open(url, ua, ref, 0); continue; }
@@ -451,8 +460,12 @@ static int play(const char *url, const char *title, const char *ua, const char *
 			if (cfg.av_delay_ms < -1000) cfg.av_delay_ms = -1000;
 			TOAST("Sound %+d ms", cfg.av_delay_ms);
 			break;
-		case KEY_N: if (ev.value == 1) { result = PLAY_NEXT; goto leave; } break;
-		case KEY_P: if (ev.value == 1) { result = PLAY_PREV; goto leave; } break;
+		case KEY_N:                          /* a file with several songs: its next song first */
+			if (ev.value == 1 && in.songs > 1 && in.song < in.songs) { OPEN_SONG(in.song + 1); TOAST("Song %d of %d", song, in.songs); break; }
+			if (ev.value == 1) { result = PLAY_NEXT; goto leave; } break;
+		case KEY_P:
+			if (ev.value == 1 && in.songs > 1 && in.song > 1) { OPEN_SONG(in.song - 1); TOAST("Song %d of %d", song, in.songs); break; }
+			if (ev.value == 1) { result = PLAY_PREV; goto leave; } break;
 		case KEY_ENTER: if (ev.value == 1) { osd_pinned = !osd_pinned; if (!osd_pinned) osd_until = 0; } break;
 		case KEY_O:
 			if (ev.value == 1) {
@@ -479,6 +492,7 @@ leave:
 	plat_allow_idle(1);
 	return result;
 #undef TOAST
+#undef OPEN_SONG
 }
 
 /* ---------------- playing a list ---------------- */

@@ -4,9 +4,10 @@
 #define NZP_H
 #include <stddef.h>
 #include <stdint.h>
+#include "synth.h"
 #include "nzui_kit.h"   /* nzui.h and the shared look of NimbleZero apps (SDK) */
 
-#define NZP_VERSION "0.4.2"
+#define NZP_VERSION "0.5.0"
 #define SCR_W 320
 #define SCR_H 170
 
@@ -124,7 +125,9 @@ struct pl_info {
 	int hw_fails;      /* times the GPU decoder gave up on this video (the software decoder took over) */
 	int hw_lowmem;     /* MB of GPU memory, if that is too little for the GPU decoder and why this video is decoded in software; else 0 */
 	double fps, buffered, buffer_need, v_kbps;
-	unsigned long shown, dropped, dropped_late, dropped_disp, decoded;   /* late: out of the decoder too late; disp: the screen loop came too late */
+	unsigned long shown, dropped, dropped_late, dropped_disp, decoded;
+	char format[48];   /* computed music: "XM module", "Nintendo NES", "C64 SID"; else empty */
+	int song, songs;   /* computed music with several songs: this one (1..) and how many */   /* late: out of the decoder too late; disp: the screen loop came too late */
 };
 void   pl_open(const char *url, const char *ua, const char *referer, double start_pos);
 void   pl_close(void);
