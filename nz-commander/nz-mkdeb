@@ -1,5 +1,6 @@
 #!/bin/sh
 # nz-mkdeb - package an application for NimbleZero as an ordinary .deb.
+# SPDX-License-Identifier: MIT
 #
 #   nz-mkdeb --name NAME --version VER --exec BINARY [--title "Menu name"] [--comment TEXT]
 #            [--terminal] [--depends "libc6 (>= 2.38), ..."] [--data DIR] [--out DIR]

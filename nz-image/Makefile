@@ -5,11 +5,17 @@
 #   make deb      package                                             -> nz-image_<version>_arm64.deb
 #   make check    scripted tests (see tests/run-tests.sh)
 #
-# CROSS_COMPILE: prefix of the cross compiler (Debian/Ubuntu: aarch64-linux-gnu-, the
-# NimbleZero SDK: .../bin/aarch64-linux-).  The program needs nothing but the C library.
+# CROSS_COMPILE: prefix of the cross compiler.  Package set 0.2 is built with the Bootlin
+# toolchain aarch64--glibc--bleeding-edge-2025.08-1 (gcc 15.1, glibc 2.41): put its bin/ in
+# PATH (prefix aarch64-linux-).  Any AArch64 glibc cross compiler whose glibc is not newer
+# than 2.41 works too (Debian/Ubuntu: aarch64-linux-gnu-).  Nothing but the C library is needed.
+# The kit in nzui/ is the NimbleZero SDK's, unchanged (https://github.com/djkaos81/NimbleZero-SDK).
+#
+# Simulator with the system font (UTF-8, key symbols): NZUI_FONT=/path/to/nz-8.nzf, built by
+# the SDK's fonts/build-system-font.sh.  Without it only ASCII is drawn.
 NAME    = nz-image
 VERSION = $(shell sed -n 's/^\#define N*Z*C*_*VERSION *"\(.*\)"/\1/p' src/*.[ch] | head -1)
-CROSS_COMPILE ?= aarch64-linux-gnu-
+CROSS_COMPILE ?= aarch64-linux-
 CFLAGS  ?= -O2 -g0
 WARN    = -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -Wno-unused-function -std=gnu11
 SRC     = src/main.c
@@ -24,7 +30,7 @@ sim: $(SRC) $(HDR)
 	$(CC) -O1 -g $(WARN) -fsanitize=address,undefined -DNZUI_SDL -Inzui -Isrc $$(sdl2-config --cflags) -o $(NAME)-sim $(SRC) $$(sdl2-config --libs) $(LIBS)
 
 deb: $(NAME)
-	NZ_MAINTAINER="NimbleZero <https://github.com/djkaos81/NimbleZero>" ./nz-mkdeb --name $(NAME) --version $(VERSION) --exec $(NAME) \
+	NZ_MAINTAINER="NimbleZero <https://github.com/djkaos81/NimbleZero>" sh ./nz-mkdeb --name $(NAME) --version $(VERSION) --exec $(NAME) \
 		--title "Image Viewer" --comment "JPEG, PNG, BMP, GIF pictures" --section graphics \
 		--description "Picture viewer: zoom, turn, the other pictures of a folder"
 

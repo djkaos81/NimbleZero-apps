@@ -45,7 +45,10 @@
 #include "stb_image.h"
 #pragma GCC diagnostic pop
 
-#define VERSION    "0.1.0"
+#define VERSION    "0.2.0"
+/* the two lines of a message in the picture's place (as the kit's messages) */
+#define MSG_Y1     (NZK_TITLE_H + 4 * NZK_ROW_H - 2)
+#define MSG_Y2     (MSG_Y1 + nzui_ch + 6)
 #define MAX_PIXELS (32L * 1000 * 1000)
 #define EXTS       "jpg jpeg jpe png bmp gif ppm pgm pnm"
 
@@ -269,9 +272,9 @@ static void draw(void)
 		if (zoom > 0) snprintf(right, sizeof(right), "%d%%", (int)(zoom * 100 + 0.5)); else snprintf(right, sizeof(right), "%d/%d", cur + 1, nnames);
 		nzk_title(nnames ? names[cur] : "Image Viewer", right);
 		if (img) render(0, NZK_TITLE_H, nzui_w, nzui_h - NZK_TITLE_H - NZK_FOOT_H);
-		nzk_footer(zoom > 0 ? "F/X/Z/C:move  Enter:in  Backspace:out" : "Z/C:other  Enter:zoom  T:turn  H:keys");
+		nzk_footer(zoom > 0 ? "F/X/Z/C:move  \u21B5:in  \u232B:out" : "Z/C:other  \u21B5:zoom  T:turn  H:keys");
 	} else if (img) render(0, 0, nzui_w, nzui_h);
-	if (!img) { nzk_text(8, 50, NZK_TEXT, 38, "This picture cannot be shown."); nzk_text(8, 64, NZK_MUTED, 38, why); }
+	if (!img) { nzk_text(8, MSG_Y1, NZK_TEXT, NZK_COLS - 2, "This picture cannot be shown."); nzk_text(8, MSG_Y2, NZK_MUTED, NZK_COLS - 2, why); }
 	nzk_end();
 }
 
@@ -282,7 +285,7 @@ static void show(int i)
 	if (i < 0 || i >= nnames) return;
 	cur = i;
 	snprintf(path, sizeof(path), "%s/%s", strcmp(dir, "/") ? dir : "", names[cur]);
-	if (!nza_headless) { nzk_begin(); if (bars) { nzk_title(names[cur], NULL); nzk_footer(""); } nzk_text(8, 50, NZK_MUTED, 38, "Loading..."); nzk_end(); }
+	if (!nza_headless) { nzk_begin(); if (bars) { nzk_title(names[cur], NULL); nzk_footer(""); } nzk_text(8, MSG_Y1, NZK_MUTED, NZK_COLS - 2, "Loading..."); nzk_end(); }
 	load(path);
 }
 static void zoom_step(int in)
@@ -304,9 +307,9 @@ static void zoom_step(int in)
 }
 static int do_info(void)
 {
-	char L[6][48], d[24]; const char *lines[6]; int n = 0; struct tm *tm = localtime(&file_time);
+	char L[6][300], d[32]; const char *lines[6]; int n = 0; struct tm *tm = localtime(&file_time);
 	if (!nnames) return 0;
-	{ char a[64]; nzk_ascii(a, sizeof(a), names[cur]); snprintf(L[n++], sizeof(L[0]), "%.39s", a); }
+	snprintf(L[n++], sizeof(L[0]), "%s", names[cur]);         /* nzk_help cuts it at the screen's edge (in cells) */
 	if (img) snprintf(L[n++], sizeof(L[0]), "Size      %d x %d pixels", src_w, src_h);
 	if (file_size >= 1 << 20) snprintf(L[n++], sizeof(L[0]), "File      %.1fM", file_size / 1048576.0); else snprintf(L[n++], sizeof(L[0]), "File      %lldK", (file_size + 1023) >> 10);
 	if (tm) { strftime(d, sizeof(d), "%d %b %Y %H:%M", tm); snprintf(L[n++], sizeof(L[0]), "Changed   %s", d); }
@@ -318,11 +321,11 @@ static int do_help(void)
 {
 	static const char *const l[] = {
 		"Z / C   previous / next picture",
-		"Enter   closer    Backspace  back out",
+		"\u21B5       closer     \u232B  back out",
 		"F X Z C   move around when closer",
-		"Esc     whole picture; then: back",
+		"\u238B       whole picture; then: back",
 		"T       turn a quarter to the right",
-		"Space   picture only / with the bars",
+		"\u2423       picture only / with the bars",
 		"I       about this picture",
 		"H       this page",
 		"Shown: JPEG, PNG, BMP, GIF, PPM/PGM",

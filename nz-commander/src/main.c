@@ -31,8 +31,8 @@
 #include <linux/input-event-codes.h>
 #include "nzc.h"
 
-#define ROWS      12                    /* list rows; a status line follows */
-#define STATUS_Y  149
+/* list rows: between the path line and the help line above the footer (12 with the 8x8 font) */
+#define ROWS      ((NZK_HELP_Y - 3 - NZK_LIST_Y) / NZK_ROW_H)
 
 /* The other NimbleZero apps this one hands files to, if they are installed:
  * /opt/NAME/NAME (NZC_APPS_DIR instead of /opt for tests). */
@@ -62,6 +62,23 @@ void fmt_size(char *o, size_t n, long long s)
 	if (s >= 1LL << 30) snprintf(o, n, "%.1fG", s / (double)(1LL << 30));
 	else if (s >= 1 << 20) snprintf(o, n, "%lldM", s >> 20);
 	else snprintf(o, n, "%lldK", (s + 1023) >> 10);
+}
+void cut_cells(char *o, size_t n, const char *s, int cells)
+{
+	size_t k;
+	if (!n) return;
+	if (cells < 1) { o[0] = 0; return; }
+	if (nzui_cells(s) <= cells) { snprintf(o, n, "%s", s); return; }
+	k = (size_t)(nzui_skip_cells(s, cells - 1) - s);
+	if (k + 2 > n) k = n > 2 ? n - 2 : 0;
+	while (k > 0 && ((unsigned char)s[k] & 0xC0) == 0x80) k--;        /* never half a character */
+	memcpy(o, s, k); o[k] = '~'; o[k + 1] = 0;
+}
+/* the end of a long path, in at most `cells` cells */
+static const char *path_end(const char *path, int cells)
+{
+	int n = nzui_cells(path);
+	return n > cells ? nzui_skip_cells(path, n - cells) : path;
 }
 static void fmt_date(char *o, size_t n, time_t t)
 {
@@ -198,53 +215,52 @@ static void set_mark(struct pane *p, int i, int on)
 /* ---------------- drawing ---------------- */
 static void pane_head(int x, int w, const char *path, int active)
 {
-	char a[PATH_MAX]; int max = (w - 8) / 8, n;
-	nzk_ascii(a, sizeof(a), path); n = (int)strlen(a);
+	int max = (w - 8) / nzui_cw;
 	if (active) nzui_rect(x, NZK_SUB_Y - 1, w - 3, NZK_ROW_H, NZK_SEL);
-	nzk_text(x + 4, NZK_SUB_Y, active ? NZK_TEXT : NZK_MUTED, max, n > max ? a + n - max : a);
+	nzk_text(x + 4, NZK_SUB_Y, active ? NZK_TEXT : NZK_MUTED, max, path_end(path, max));
 }
 static void pane_draw(int x, int w, struct pane *p, int active, int sizes)
 {
 	nzk_list_fit(&p->l, ROWS);
 	for (int i = 0; i < ROWS && p->l.top + i < p->l.n; i++) {
-		int k = p->l.top + i; struct ent *e = &p->e[k]; char sz[12] = "";
+		int k = p->l.top + i; struct ent *e = &p->e[k]; char sz[16] = "";
 		if (sizes && !e->dir) fmt_size(sz, sizeof(sz), e->size);
 		nzk_row(x, NZK_LIST_Y + i * NZK_ROW_H, w, k == p->l.sel ? (active ? 1 : 2) : 0, e->mark ? NZK_GREEN : e->dir ? NZK_LINK : NZK_TEXT,
 			e->mark ? "*" : e->dir ? "/" : " ", e->name, sz[0] ? sz : NULL);
 	}
-	if (!p->l.n) nzk_text(x + 12, NZK_LIST_Y, NZK_MUTED, (w - 16) / 8, "(empty)");
+	if (!p->l.n) nzk_text(x + 12, NZK_LIST_Y, NZK_MUTED, (w - 16) / nzui_cw, "(empty)");
 	nzk_scrollbar(x + w - 2, NZK_LIST_Y, ROWS * NZK_ROW_H, p->l.top, p->l.n, ROWS);
 }
 static void draw(void)
 {
 	static const char *const keys[] = { "Help", "2Usr", "3View", "4Edit", "5Cp", "6Mv", "7Mkdir", "8Del", "Option" };
-	struct pane *p = &pn[act]; struct ent *e = cur_ent(); char right[40] = "", a[12], d[24];
+	struct pane *p = &pn[act]; struct ent *e = cur_ent(); char a[16], d[32], help[PATH_MAX + 96] = "";
 	nzk_begin(); nzk_title("NimbleCommander", NULL);
 	if (cfg.two) {
 		pane_head(0, nzui_w / 2, pn[0].dir, act == 0); pane_head(nzui_w / 2, nzui_w / 2, pn[1].dir, act == 1);
 		pane_draw(0, nzui_w / 2, &pn[0], act == 0, cfg.sizes); pane_draw(nzui_w / 2, nzui_w / 2, &pn[1], act == 1, cfg.sizes);
-		nzui_rect(nzui_w / 2 - 1, NZK_SUB_Y - 1, 1, STATUS_Y - 3 - (NZK_SUB_Y - 1), NZK_SEL);
+		nzui_rect(nzui_w / 2 - 1, NZK_SUB_Y - 1, 1, NZK_HELP_Y - 3 - (NZK_SUB_Y - 1), NZK_SEL);
 	} else {
-		char o[PATH_MAX], t[20]; int n;
-		nzk_ascii(o, sizeof(o), pn[!act].dir); n = (int)strlen(o);         /* where copies go: the other pane */
-		snprintf(t, sizeof(t), "Tab:%s", n > 12 ? o + n - 12 : o);
-		pane_head(0, nzui_w - 8 * (int)strlen(t) - 12, p->dir, 1);
-		nzui_rect(nzui_w - 8 * (int)strlen(t) - 12, NZK_SUB_Y - 1, 8 * (int)strlen(t) + 9, NZK_ROW_H, NZK_SEL);
-		nzk_text(nzui_w - 8 * (int)strlen(t) - 8, NZK_SUB_Y, NZK_MUTED, 16, t);
+		/* where copies go: the other pane's folder, at the right of the path line */
+		char t[96]; int tw;
+		snprintf(t, sizeof(t), "\u21E5:%s", path_end(pn[!act].dir, 12));
+		tw = nzui_cells(t) * nzui_cw;
+		pane_head(0, nzui_w - tw - 12, p->dir, 1);
+		nzui_rect(nzui_w - tw - 12, NZK_SUB_Y - 1, tw + 9, NZK_ROW_H, NZK_SEL);
+		nzk_text(nzui_w - tw - 8, NZK_SUB_Y, NZK_MUTED, 16, t);
 		pane_draw(0, nzui_w, p, 1, 1);
 	}
-	nzui_rect(0, STATUS_Y - 3, nzui_w, 1, NZK_SEL);
+	/* help line above the footer: the selected entry's full name, size and date, or the marked set */
 	if (p->nmark) {
-		struct statvfs vfs; char l[40];
-		fmt_size(a, sizeof(a), p->markbytes); snprintf(l, sizeof(l), "%d marked, %s", p->nmark, a);
-		nzk_text(4, STATUS_Y, NZK_GREEN, 26, l);
-		if (!statvfs(pn[!act].dir, &vfs)) { fmt_size(a, sizeof(a), (long long)vfs.f_bavail * (long long)vfs.f_frsize); snprintf(right, sizeof(right), "%s free", a); }
+		struct statvfs vfs; int o;
+		fmt_size(a, sizeof(a), p->markbytes); o = snprintf(help, sizeof(help), "%d marked, %s", p->nmark, a);
+		if (!statvfs(pn[!act].dir, &vfs)) { fmt_size(a, sizeof(a), (long long)vfs.f_bavail * (long long)vfs.f_frsize); snprintf(help + o, sizeof(help) - (size_t)o, "  \u00B7  %s free there", a); }
 	} else if (e && !is_up(e)) {
 		fmt_date(d, sizeof(d), e->mtime);
-		if (e->dir) snprintf(right, sizeof(right), "%s", d); else { fmt_size(a, sizeof(a), e->size); snprintf(right, sizeof(right), "%s %s", a, d); }
-		nzk_text_scroll(4, STATUS_Y, NZK_TEXT, 38 - (int)strlen(right), e->name, 1);
-	} else if (e) nzk_text(4, STATUS_Y, NZK_MUTED, 30, "Folder above");
-	nzk_text(nzui_w - 4 - 8 * (int)strlen(right), STATUS_Y, NZK_MUTED, 39, right);
+		if (e->dir) snprintf(help, sizeof(help), "%s  \u00B7  %s", e->name, d);
+		else { fmt_size(a, sizeof(a), e->size); snprintf(help, sizeof(help), "%s  \u00B7  %s  \u00B7  %s", e->name, a, d); }
+	} else if (e) snprintf(help, sizeof(help), "Folder above");
+	nzk_helpline(help, act * 100000 + p->l.sel);
 	nzk_keybar(keys, 9);
 	nzk_end();
 }
@@ -304,19 +320,14 @@ static void names_free(char **v, int n) { for (int i = 0; i < n; i++) free(v[i])
 static int valid_name(const char *s) { return *s && !strchr(s, '/') && strcmp(s, ".") && strcmp(s, ".."); }
 static int report(const char *title, const struct op_result *r)
 {
-	char l1[64];
+	char l1[300];
 	if (r->quit) return -1;
-	if (r->failed) { snprintf(l1, sizeof(l1), "%.37s", r->err_name); return nzk_message(title, l1, r->err_text); }
+	if (r->failed) { cut_cells(l1, sizeof(l1), r->err_name, NZK_COLS - 2); return nzk_message(title, l1, r->err_text); }
 	if (r->cancelled) return nzk_message(title, "Cancelled.", "What was done so far stays done.");
 	if (r->skipped) { snprintf(l1, sizeof(l1), "%d left out.", r->skipped); return nzk_message(title, l1, NULL); }
 	return 0;
 }
-static void tail(char *o, size_t n, const char *path, int max)
-{
-	char a[PATH_MAX]; int len;
-	nzk_ascii(a, sizeof(a), path); len = (int)strlen(a);
-	snprintf(o, n, "%s", len > max ? a + len - max : a);
-}
+static void tail(char *o, size_t n, const char *path, int cells) { snprintf(o, n, "%s", path_end(path, cells)); }
 
 static int do_rename(void)
 {
@@ -337,7 +348,7 @@ static int do_copy_move(int op)
 {
 	const char *title = op == OP_COPY ? "Copy" : "Move", *verb = op == OP_COPY ? "copy" : "move";
 	struct pane *p = &pn[act], *o = &pn[!act]; struct op_result res; struct statvfs vfs; struct stat sa = {0}, sb = {0};
-	char l1[64], l2[64], newname[NAME_MAX + 1] = "", **v; int n, r, same;
+	char l1[300], l2[PATH_MAX], nm[300], newname[NAME_MAX + 1] = "", **v; int n, r, same;
 	long long bytes = 0; long items = 0;
 	if (!(v = names_get(&n))) return 0;
 	same = !stat(p->dir, &sa) && !stat(o->dir, &sb) && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
@@ -353,11 +364,12 @@ static int do_copy_move(int op)
 		else r = 1;
 		if (r <= 0) { names_free(v, n); return r; }
 	} else {
-		if (n == 1) snprintf(l1, sizeof(l1), "%s %.28s to", title, v[0]); else snprintf(l1, sizeof(l1), "%s %d items to", title, n);
-		tail(l2, sizeof(l2), o->dir, 38);
+		if (n == 1) { cut_cells(nm, sizeof(nm), v[0], NZK_COLS - 10); snprintf(l1, sizeof(l1), "%s %s to", title, nm); }
+		else snprintf(l1, sizeof(l1), "%s %d items to", title, n);
+		tail(l2, sizeof(l2), o->dir, NZK_COLS - 2);
 		if (op == OP_MOVE && n == 1 && !p->nmark) {
 			static const int keys[] = { KEY_ENTER, KEY_R };
-			r = nzk_ask(title, l1, l2, "Enter:move  R:rename  Esc:cancel", keys, 2);
+			r = nzk_ask(title, l1, l2, "\u21B5:move  R:rename  \u238B:cancel", keys, 2);
 			if (r == KEY_R) { names_free(v, n); return do_rename(); }
 			r = r < 0 ? -1 : r == KEY_ENTER;
 		} else r = nzk_confirm(title, l1, l2, verb);
@@ -366,7 +378,7 @@ static int do_copy_move(int op)
 	/* room on the other side?  (a move within one file system needs none) */
 	for (int i = 0; i < n; i++) { char s[PATH_MAX]; join(s, sizeof(s), p->dir, v[i]); tree_size(s, &bytes, &items); }
 	if (!(op == OP_MOVE && sa.st_dev == sb.st_dev) && !statvfs(o->dir, &vfs) && bytes > (long long)vfs.f_bavail * (long long)vfs.f_frsize) {
-		char a[12], b[12];
+		char a[16], b[16];
 		fmt_size(a, sizeof(a), bytes); fmt_size(b, sizeof(b), (long long)vfs.f_bavail * (long long)vfs.f_frsize);
 		snprintf(l1, sizeof(l1), "Not enough room: %s needed,", a); snprintf(l2, sizeof(l2), "%s free.", b);
 		names_free(v, n);
@@ -380,14 +392,14 @@ static int do_copy_move(int op)
 
 static int do_delete(void)
 {
-	struct pane *p = &pn[act]; struct op_result res; char l1[64], **v; const char *l2 = "This cannot be undone."; int n, r;
+	struct pane *p = &pn[act]; struct op_result res; char l1[300], nm[300], **v; const char *l2 = "This cannot be undone."; int n, r;
 	if (!(v = names_get(&n))) return 0;
 	if (n > 1) snprintf(l1, sizeof(l1), "Delete %d items?", n);
 	else {
 		int dir = 0;
 		for (int i = 0; i < p->l.n; i++) if (!strcmp(p->e[i].name, v[0])) dir = p->e[i].dir;
-		if (dir) { snprintf(l1, sizeof(l1), "Delete folder %.23s?", v[0]); l2 = "With everything in it. No undo."; }
-		else snprintf(l1, sizeof(l1), "Delete %.29s?", v[0]);
+		if (dir) { cut_cells(nm, sizeof(nm), v[0], NZK_COLS - 17); snprintf(l1, sizeof(l1), "Delete folder %s?", nm); l2 = "With everything in it. No undo."; }
+		else { cut_cells(nm, sizeof(nm), v[0], NZK_COLS - 10); snprintf(l1, sizeof(l1), "Delete %s?", nm); }
 	}
 	if ((r = nzk_confirm("Delete", l1, l2, "delete")) <= 0) { names_free(v, n); return r; }
 	op_run(OP_DELETE, p->dir, v, n, NULL, NULL, &res);
@@ -447,37 +459,37 @@ static int do_play(void)
 }
 static int do_install(void)
 {
-	struct ent *e = cur_ent(); char path[PATH_MAX], l1[64]; int r;
+	struct ent *e = cur_ent(); char path[PATH_MAX], l1[300], nm[300]; int r;
 	if (!e || e->dir) return 0;
 	join(path, sizeof(path), pn[act].dir, e->name);
-	snprintf(l1, sizeof(l1), "Install %.29s?", e->name);
+	cut_cells(nm, sizeof(nm), e->name, NZK_COLS - 11); snprintf(l1, sizeof(l1), "Install %s?", nm);
 	if ((r = nzk_confirm("Install package", l1, "You will be asked for your password.", "install")) <= 0) return r;
 	return run_child(1, (char *[]){ "sh", "-c", "sudo dpkg -i \"$1\"; echo; printf 'Press Enter to go back '; read x", "sh", path, NULL });
 }
 static int do_properties(void)
 {
-	struct ent *e = cur_ent(); char path[PATH_MAX], L[7][48], d[24], perm[11] = "----------"; const char *lines[7]; struct stat st; int n = 0;
+	struct ent *e = cur_ent(); char path[PATH_MAX], L[7][300], d[32], perm[11] = "----------"; const char *lines[7]; struct stat st; int n = 0;
 	struct passwd *pw; long long bytes = 0; long items = 0;
 	if (!e || is_up(e)) return 0;
 	join(path, sizeof(path), pn[act].dir, e->name);
 	if (lstat(path, &st)) return nzk_message("Properties", e->name, strerror(errno));
-	{ char a[64]; nzk_ascii(a, sizeof(a), e->name); snprintf(L[n++], sizeof(L[0]), "%.39s", a); }
+	cut_cells(L[n++], sizeof(L[0]), e->name, NZK_COLS - 1);
 	snprintf(L[n++], sizeof(L[0]), "Kind      %s", S_ISLNK(st.st_mode) ? "Link" : S_ISDIR(st.st_mode) ? "Folder" : S_ISREG(st.st_mode) ? "File" : "Special file");
 	if (S_ISDIR(st.st_mode)) {
-		char a[12];
+		char a[16];
 		nzk_progress("Properties", "Counting...", NULL, -1, "");
 		tree_size(path, &bytes, &items); fmt_size(a, sizeof(a), bytes);
 		snprintf(L[n++], sizeof(L[0]), "Contains  %ld items, %s", items - 1, a);
-	} else { char a[12]; fmt_size(a, sizeof(a), st.st_size); snprintf(L[n++], sizeof(L[0]), "Size      %s (%lld bytes)", a, (long long)st.st_size); }
+	} else { char a[16]; fmt_size(a, sizeof(a), st.st_size); snprintf(L[n++], sizeof(L[0]), "Size      %s (%lld bytes)", a, (long long)st.st_size); }
 	{ struct tm *tm = localtime(&st.st_mtime); if (tm) strftime(d, sizeof(d), "%d %b %Y %H:%M", tm); else snprintf(d, sizeof(d), "?"); }
 	snprintf(L[n++], sizeof(L[0]), "Changed   %s", d);
 	for (int i = 0; i < 9; i++) if (st.st_mode & (0400 >> i)) perm[i + 1] = "rwx"[i % 3];
 	perm[0] = S_ISDIR(st.st_mode) ? 'd' : S_ISLNK(st.st_mode) ? 'l' : '-';
 	pw = getpwuid(st.st_uid);
-	if (pw) snprintf(L[n++], sizeof(L[0]), "Rights    %s  %.16s", perm, pw->pw_name); else snprintf(L[n++], sizeof(L[0]), "Rights    %s  %u", perm, (unsigned)st.st_uid);
+	if (pw) snprintf(L[n++], sizeof(L[0]), "Rights    %s  %.32s", perm, pw->pw_name); else snprintf(L[n++], sizeof(L[0]), "Rights    %s  %u", perm, (unsigned)st.st_uid);
 	if (S_ISLNK(st.st_mode)) {
-		char t[PATH_MAX], a[40]; ssize_t k = readlink(path, t, sizeof(t) - 1);
-		if (k >= 0) { t[k] = 0; tail(a, sizeof(a), t, 29); snprintf(L[n++], sizeof(L[0]), "Points to %s", a); }
+		char t[PATH_MAX], a[260]; ssize_t k = readlink(path, t, sizeof(t) - 1);
+		if (k >= 0) { t[k] = 0; tail(a, sizeof(a), t, NZK_COLS - 11); snprintf(L[n++], sizeof(L[0]), "Points to %s", a); }
 	}
 	for (int i = 0; i < n; i++) lines[i] = L[i];
 	return nzk_help("Properties", NULL, lines, n);
@@ -523,18 +535,18 @@ static int do_options(void)
 static int do_help(void)
 {
 	static const char *const l[] = {
-		"F/X     up/down       Z/C  page",
-		"Tab     other pane    Enter  open",
-		"Space   mark/unmark   A  all/none",
-		"Backspace  folder above   R  read again",
-		"H  this page          2  more actions",
-		"3  view               4  edit",
-		"5  copy to the other pane",
-		"6  move there, or rename",
-		"7  new folder         8  delete",
-		"T  terminal here      O  options",
-		"Esc Esc  leave",
-		"5, 6, 8: marked files, else selected",
+		"F/X  up/down          Z/C  page",
+		"\u21E5    other pane       \u21B5    open",
+		"\u2423    mark/unmark      A    all/none",
+		"\u232B    folder above     R    read again",
+		"H    this page        2    more actions",
+		"3    view             4    edit",
+		"5    copy to the other pane",
+		"6    move there, or rename",
+		"7    new folder       8    delete",
+		"T    terminal here    O    options",
+		"\u238B\u238B   leave",
+		"5, 6, 8: marked entries, else selected",
 	};
 	return nzk_help("Keys", "v" NZC_VERSION, l, 12);
 }

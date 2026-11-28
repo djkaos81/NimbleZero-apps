@@ -38,14 +38,14 @@ static int stop(void) { return R->cancelled || R->failed || R->quit; }
 /* draw the progress screen now and then, and look for Esc */
 static void tick(const char *path)
 {
-	struct nzui_event ev; int r; char l2[48], a[12], b[12]; double now = now_s();
+	struct nzui_event ev; int r; char l2[64], a[12], b[12]; double now = now_s();
 	if (now < next_draw) return;
 	next_draw = now + 0.15;
 	if (by_items) snprintf(l2, sizeof(l2), "%ld of %ld", done_items, total_items);
 	else { fmt_size(a, sizeof(a), done_bytes); fmt_size(b, sizeof(b), total_bytes); snprintf(l2, sizeof(l2), "%s of %s", a, b); }
 	nzk_progress(op_title, base(path), l2,
 		by_items ? (total_items ? (int)(done_items * 1000 / total_items) : 0) : (total_bytes ? (int)(done_bytes * 1000 / total_bytes) : 0),
-		"Esc:cancel");
+		"\u238B:cancel");
 	while ((r = nzk_wait(&ev, 0)) == 1) if (ev.key == KEY_ESC && ev.value == 1) R->cancelled = 1;
 	if (r < 0) R->quit = 1;
 }
@@ -92,11 +92,11 @@ static void delete_tree(const char *path)
 /* something is in the way at dst: 1 replace it, 0 leave it (skipped) */
 static int may_replace(const char *dst)
 {
-	static const int keys[] = { KEY_ENTER, KEY_S, KEY_A }; char l1[64]; int r;
+	static const int keys[] = { KEY_ENTER, KEY_S, KEY_A }; char l1[192]; int r;
 	if (replace_once) { replace_once = 0; return 1; }
 	if (overwrite_all) return 1;
-	snprintf(l1, sizeof(l1), "%.28s exists.", base(dst));
-	r = nzk_ask(op_title, l1, "Replace it?", "Enter:replace S:skip A:all Esc:cancel", keys, 3);
+	{ char nm[160]; cut_cells(nm, sizeof(nm), base(dst), NZK_COLS - 10); snprintf(l1, sizeof(l1), "%s exists.", nm); }
+	r = nzk_ask(op_title, l1, "Replace it?", "\u21B5:replace  S:skip  A:all  \u238B:cancel", keys, 3);
 	next_draw = 0;
 	if (r < 0) { R->quit = 1; return 0; }
 	if (r == 0) { R->cancelled = 1; return 0; }

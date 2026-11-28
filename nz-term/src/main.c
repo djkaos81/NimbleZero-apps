@@ -36,16 +36,16 @@
 #include <sys/wait.h>
 #include <linux/input-event-codes.h>
 #include "nzui_app.h"
-#include "nzui_fonts.h"
-#include "cp437.h"
 
-#define VERSION "0.1.0"
-#define MAXC 80
-#define MAXR 28
+#define VERSION "0.2.0"
+#define MAXC 80                         /* at least as many as the system font gives (40 x 21 today) */
+#define MAXR 40
 #define SB   1500                       /* lines kept after they scroll away */
 
 enum { A_BOLD = 1, A_UNDER = 2, A_REV = 4 };
-struct cell { unsigned char ch, attr; uint16_t fg, bg; };
+/* ch: a Unicode code point; WIDE2: the right half of a character two columns wide */
+#define WIDE2 0xFFFFFFFFu
+struct cell { uint32_t ch; uint16_t fg, bg; unsigned char attr; };
 static struct cell scr[2][MAXR][MAXC], (*S)[MAXC] = scr[0], sb[SB][MAXC];
 static int sb_head, sb_n, sb_off;       /* scrollback ring; how many lines the view is scrolled back */
 static int cols, rows, cx, cy, top, bot, wrapnext, alt;
@@ -53,8 +53,8 @@ static int m_appcur, m_wrap = 1, m_origin, m_insert, m_cursor = 1, m_paste;
 static int cs[2], shift_out;            /* G0, G1: 1 = line drawing; which is in use */
 static struct { int x, y, attr, fgi, bgi, cs0, cs1, so; uint16_t fg, bg; } saved[2];
 static int attr, fgi = -1, bgi = -1; static uint16_t fg, bg;      /* fgi: palette index 0-15, -1 default, -2 direct */
-static struct { int size, title; } cfg = { 1, 1 };
-static const struct nzf_font *font; static int X0, Y0, scrolling;
+static struct { int title; } cfg = { 1 };
+static int X0, Y0, scrolling;           /* the text cell is the system font's: nzui_cw x nzui_ch */
 static int master = -1; static pid_t child = -1; static int dirty = 1;
 
 #define DEF_FG NZK_TEXT2
@@ -68,19 +68,18 @@ static uint16_t pal(int i)
 	if (i < 232) { int c = i - 16, r = c / 36, g = c / 6 % 6, b = c % 6; return NZUI_RGB(r ? 55 + r * 40 : 0, g ? 55 + g * 40 : 0, b ? 55 + b * 40 : 0); }
 	{ int v = 8 + (i - 232) * 10; return NZUI_RGB(v, v, v); }
 }
-static struct cell blank(void) { struct cell c = { ' ', 0, DEF_FG, bgi == -1 ? DEF_BG : bg }; return c; }
+static struct cell blank(void) { struct cell c = { ' ', DEF_FG, bgi == -1 ? DEF_BG : bg, 0 }; return c; }
 static void clear_cells(struct cell *c, int n) { struct cell b = blank(); for (int i = 0; i < n; i++) c[i] = b; }
 
 /* ---------------- geometry ---------------- */
 static void set_size(int tell)
 {
 	int oc = cols, orows = rows, ncols, nrows;
-	font = cfg.size == 0 ? &nzf_8x8 : cfg.size == 1 ? &nzf_6x8 : &nzf_4x6;
 	Y0 = cfg.title ? NZK_TITLE_H : 0;
-	ncols = nzui_w / font->w; nrows = (nzui_h - Y0) / font->h;
+	ncols = nzui_w / nzui_cw; nrows = (nzui_h - Y0) / nzui_ch;
 	if (ncols > MAXC) ncols = MAXC;
 	if (nrows > MAXR) nrows = MAXR;
-	X0 = (nzui_w - ncols * font->w) / 2;
+	X0 = (nzui_w - ncols * nzui_cw) / 2;
 	if (oc && (ncols != oc || nrows != orows)) {
 		/* fewer rows: the lines above the cursor go to the scrollback so the cursor stays on screen */
 		while (cy >= nrows) {
@@ -90,7 +89,7 @@ static void set_size(int tell)
 		if (cx >= ncols) cx = ncols - 1;
 	}
 	cols = ncols; rows = nrows; top = 0; bot = rows - 1; wrapnext = 0; dirty = 1;
-	if (tell && master >= 0) { struct winsize ws = { (unsigned short)rows, (unsigned short)cols, (unsigned short)(cols * font->w), (unsigned short)(rows * font->h) }; ioctl(master, TIOCSWINSZ, &ws); }
+	if (tell && master >= 0) { struct winsize ws = { (unsigned short)rows, (unsigned short)cols, (unsigned short)(cols * nzui_cw), (unsigned short)(rows * nzui_ch) }; ioctl(master, TIOCSWINSZ, &ws); }
 }
 
 /* ---------------- the screen ---------------- */
@@ -116,31 +115,45 @@ static void moveto(int x, int y)
 	if (m_origin) y += top;
 	cx = x < 0 ? 0 : x >= cols ? cols - 1 : x; cy = y < lo ? lo : y > hi ? hi : y; wrapnext = 0;
 }
-static int glyph_of(unsigned u)
+/* Columns a character takes in the terminal, as programs count them (wcwidth): two for
+ * Chinese, Japanese and Korean, none for marks that combine with the character before.  The
+ * system font may draw a character narrower; it is then centred in its columns. */
+static int columns_of(unsigned u)
 {
-	int lo = 0, hi = (int)(sizeof(cp437_map) / sizeof(cp437_map[0])) - 1;
-	if (u < 0x80) return (int)u;
-	while (lo <= hi) { int m = (lo + hi) / 2; if (cp437_map[m].u == u) return cp437_map[m].g; if (cp437_map[m].u < u) lo = m + 1; else hi = m - 1; }
-	if (u >= 0x2800 && u <= 0x28FF) return u == 0x2800 ? ' ' : 0xFA;        /* braille dots (graphs): a dot */
-	if (u >= 0x300 && u <= 0x36F) return -1;                                 /* combining accent: nothing */
-	if (u == 0x200B || u == 0xFEFF || (u >= 0xFE00 && u <= 0xFE0F)) return -1;
-	return '?';
+	if ((u >= 0x300 && u <= 0x36F) || u == 0x200B || u == 0x200D || u == 0xFEFF || (u >= 0xFE00 && u <= 0xFE0F)) return 0;
+	if ((u >= 0x1100 && u <= 0x115F) || (u >= 0x2E80 && u <= 0x303E) || (u >= 0x3041 && u <= 0x33FF) ||
+	    (u >= 0x3400 && u <= 0x4DBF) || (u >= 0x4E00 && u <= 0x9FFF) || (u >= 0xA000 && u <= 0xA4CF) ||
+	    (u >= 0xAC00 && u <= 0xD7A3) || (u >= 0xF900 && u <= 0xFAFF) || (u >= 0xFE30 && u <= 0xFE4F) ||
+	    (u >= 0xFF00 && u <= 0xFF60) || (u >= 0xFFE0 && u <= 0xFFE6) || (u >= 0x1F300 && u <= 0x1F64F) ||
+	    (u >= 0x1F900 && u <= 0x1F9FF) || (u >= 0x20000 && u <= 0x3FFFD)) return 2;
+	return 1;
 }
 static void put(unsigned u)
 {
-	static const char dec[] = "`afgjklmnopqrstuvwxyz{|}~0"; static const unsigned char to[] = { 0x04, 0xB1, 0xF8, 0xF1, 0xD9, 0xBF, 0xDA, 0xC0, 0xC5,
-		0xC4, 0xC4, 0xC4, 0xC4, 0x5F, 0xC3, 0xB4, 0xC1, 0xC2, 0xB3, 0xF3, 0xF2, 0xE3, '=', 0x9C, 0xFA, 0xDB };
-	int g; struct cell *c;
-	if (cs[shift_out] && u >= 0x5F && u < 0x7F) { const char *p = strchr(dec, (int)u); g = p ? to[p - dec] : (int)u; if (u == 0x5F) g = ' '; }
-	else if ((g = glyph_of(u)) < 0) return;
+	/* the VT100 line-drawing set (ESC ( 0), as Unicode */
+	static const char dec[] = "`afgjklmnopqrstuvwxyz{|}~";
+	static const unsigned short to[] = { 0x25C6, 0x2592, 0x00B0, 0x00B1, 0x2518, 0x2510, 0x250C, 0x2514, 0x253C, 0x23BA, 0x23BB, 0x2500,
+		0x23BC, 0x23BD, 0x251C, 0x2524, 0x2534, 0x252C, 0x2502, 0x2264, 0x2265, 0x03C0, 0x2260, 0x00A3, 0x00B7 };
+	int w; struct cell *c;
+	if (cs[shift_out] && u >= 0x5F && u < 0x7F) { const char *p = strchr(dec, (int)u); if (p) u = to[p - dec]; else if (u == 0x5F) u = ' '; }
+	if (u < 0x20 || u == 0x7F) return;
+	if (!(w = columns_of(u))) return;               /* a combining mark: not drawn */
+	if (w > cols) w = 1;
 	if (wrapnext && m_wrap) { cx = 0; linefeed(); }
 	wrapnext = 0;
-	if (m_insert) memmove(&S[cy][cx + 1], &S[cy][cx], sizeof(S[0][0]) * (size_t)(cols - cx - 1));
-	c = &S[cy][cx];
-	c->ch = (unsigned char)g; c->attr = (unsigned char)attr;
-	c->fg = fgi == -1 ? DEF_FG : fgi >= 0 ? pal(fgi < 8 && (attr & A_BOLD) ? fgi + 8 : fgi) : fg;
-	c->bg = bgi == -1 ? DEF_BG : bg;
-	if (cx == cols - 1) wrapnext = 1; else cx++;
+	if (w == 2 && cx == cols - 1) {                 /* does not fit at the end of the line */
+		if (m_wrap) { clear_cells(&S[cy][cx], 1); cx = 0; linefeed(); } else cx = cols - 2;
+	}
+	if (m_insert) memmove(&S[cy][cx + w], &S[cy][cx], sizeof(S[0][0]) * (size_t)(cols - cx - w));
+	if (cx > 0 && S[cy][cx].ch == WIDE2) S[cy][cx - 1].ch = ' ';           /* overwriting half of a wide character */
+	if (cx + w < cols && S[cy][cx + w].ch == WIDE2) S[cy][cx + w].ch = ' ';
+	for (int i = 0; i < w; i++) {
+		c = &S[cy][cx + i];
+		c->ch = i ? WIDE2 : u; c->attr = (unsigned char)attr;
+		c->fg = fgi == -1 ? DEF_FG : fgi >= 0 ? pal(fgi < 8 && (attr & A_BOLD) ? fgi + 8 : fgi) : fg;
+		c->bg = bgi == -1 ? DEF_BG : bg;
+	}
+	if (cx + w >= cols) { cx = cols - 1; wrapnext = 1; } else cx += w;
 }
 static void save_cursor(void) { saved[alt].x = cx; saved[alt].y = cy; saved[alt].attr = attr; saved[alt].fgi = fgi; saved[alt].bgi = bgi; saved[alt].fg = fg; saved[alt].bg = bg; saved[alt].cs0 = cs[0]; saved[alt].cs1 = cs[1]; saved[alt].so = shift_out; }
 static void restore_cursor(void)
@@ -332,19 +345,110 @@ static void feed(const unsigned char *p, int len)
 }
 
 /* ---------------- drawing ---------------- */
+/* Lines, corners and shades are drawn as shapes, sized from the cell: the system font has
+ * no box-drawing characters.  Arms of U+2500-257F: up, right, down, left; 1 light, 2 heavy,
+ * 3 double. */
+static const char box_arms[128][5] = {
+	"0101","0202","1010","2020","0101","0202","1010","2020","0101","0202","1010","2020","0110","0210","0120","0220",
+	"0011","0012","0021","0022","1100","1200","2100","2200","1001","1002","2001","2002","1110","1210","2110","1120",
+	"2120","2210","1220","2220","1011","1012","2011","1021","2021","2012","1022","2022","0111","0112","0211","0212",
+	"0121","0122","0221","0222","1101","1102","1201","1202","2101","2102","2201","2202","1111","1112","1211","1212",
+	"2111","1121","2121","2112","2211","1122","1221","2212","1222","2122","2221","2222","0101","0202","1010","2020",
+	"0303","3030","0310","0130","0330","0013","0031","0033","1300","3100","3300","1003","3001","3003","1310","3130",
+	"3330","1013","3031","3033","0313","0131","0333","1303","3101","3303","1313","3131","3333","0110","0011","1001",
+	"1100","0000","0000","0000","0001","1000","0100","0010","0002","2000","0200","0020","0201","1020","0102","2010",
+};
+static int draw_shape(unsigned u, int x, int y, uint16_t f)
+{
+	const int W = nzui_cw, H = nzui_ch, mx = W / 2 - 1, my = H / 2 - 1;
+	if (u >= 0x2500 && u <= 0x257F && u != 0x2571 && u != 0x2572 && u != 0x2573) {
+		const char *a = box_arms[u - 0x2500];
+		for (int d = 0; d < 4; d++) {
+			int k = a[d] - '0', t = k == 2 ? 2 : 1;
+			if (!k) continue;
+			for (int line = 0; line < (k == 3 ? 2 : 1); line++) {
+				int off = k == 3 ? (line ? 2 : -1) : 0;        /* double: two thin lines */
+				if (d == 0) nzui_rect(x + mx + off, y, t, my + (k == 3 ? 3 : t), f);
+				if (d == 2) nzui_rect(x + mx + off, y + my - (k == 3 ? 1 : 0), t, H - my + (k == 3 ? 1 : 0), f);
+				if (d == 1) nzui_rect(x + mx - (k == 3 ? 1 : 0), y + my + off, W - mx + (k == 3 ? 1 : 0), t, f);
+				if (d == 3) nzui_rect(x, y + my + off, mx + (k == 3 ? 3 : t), t, f);
+			}
+		}
+		return 1;
+	}
+	if (u >= 0x2571 && u <= 0x2573) {                       /* diagonals */
+		for (int i = 0; i < W; i++) {
+			int j = i * H / W;
+			if (u != 0x2572) nzui_rect(x + i, y + H - 1 - j, 1, 1, f);
+			if (u != 0x2571) nzui_rect(x + i, y + j, 1, 1, f);
+		}
+		return 1;
+	}
+	if (u >= 0x2580 && u <= 0x259F) {                       /* blocks and shades */
+		static const unsigned char quad[10] = { 4, 8, 1, 13, 9, 7, 11, 2, 6, 14 };
+		if (u == 0x2580) nzui_rect(x, y, W, H / 2, f);
+		else if (u <= 0x2588) { int h = H * (int)(u - 0x2580) / 8; nzui_rect(x, y + H - h, W, h, f); }
+		else if (u <= 0x258F) { int w = W * (int)(0x2590 - u) / 8; nzui_rect(x, y, w, H, f); }
+		else if (u == 0x2590) nzui_rect(x + W / 2, y, W - W / 2, H, f);
+		else if (u <= 0x2593) {
+			for (int j = 0; j < H; j++) for (int i = 0; i < W; i++) {
+				int on = u == 0x2591 ? !(i % 2) && !((j + i / 2) % 2) : u == 0x2592 ? (i + j) % 2 == 0 : !(!(i % 2) && !((j + i / 2) % 2));
+				if (on) nzui_rect(x + i, y + j, 1, 1, f);
+			}
+		} else if (u == 0x2594) nzui_rect(x, y, W, H / 8 ? H / 8 : 1, f);
+		else if (u == 0x2595) nzui_rect(x + W - (W / 8 ? W / 8 : 1), y, W / 8 ? W / 8 : 1, H, f);
+		else {
+			int q = quad[u - 0x2596];
+			if (q & 1) nzui_rect(x, y, W / 2, H / 2, f);
+			if (q & 2) nzui_rect(x + W / 2, y, W - W / 2, H / 2, f);
+			if (q & 4) nzui_rect(x, y + H / 2, W / 2, H - H / 2, f);
+			if (q & 8) nzui_rect(x + W / 2, y + H / 2, W - W / 2, H - H / 2, f);
+		}
+		return 1;
+	}
+	if (u >= 0x2801 && u <= 0x28FF) {                       /* braille dots: graphs of htop and others */
+		static const unsigned char pos[8][2] = { {0,0}, {0,1}, {0,2}, {1,0}, {1,1}, {1,2}, {0,3}, {1,3} };
+		int dw = W / 4 ? W / 4 : 1, dh = H / 8 ? H / 8 : 1;
+		for (int b = 0; b < 8; b++)
+			if ((u - 0x2800) >> b & 1) nzui_rect(x + pos[b][0] * W / 2 + W / 8, y + pos[b][1] * H / 4 + H / 16, dw, dh, f);
+		return 1;
+	}
+	if (u >= 0x23BA && u <= 0x23BD) {                       /* scan lines 1, 3, 7, 9 of the VT100 set */
+		static const unsigned char at[4] = { 0, 2, 5, 7 };
+		nzui_rect(x, y + at[u - 0x23BA] * H / 8, W, 1, f);
+		return 1;
+	}
+	if (u == 0x25C6) {                                      /* black diamond */
+		for (int j = 0; j < H - 1; j++) { int r = j < H / 2 ? j : H - 2 - j; nzui_rect(x + mx - r, y + j, 2 * r + 2, 1, f); }
+		return 1;
+	}
+	return 0;
+}
 static void draw_cells(void)
 {
-	int fw = font->w, fh = font->h;
+	int fw = nzui_cw, fh = nzui_ch;
 	nzui_rect(0, Y0, nzui_w, nzui_h - Y0, DEF_BG);
 	for (int r = 0; r < rows; r++) {
 		int k = r - sb_off; const struct cell *line = k >= 0 ? S[k] : sb[((sb_head + k) % SB + SB) % SB];
 		for (int c = 0; c < cols; c++) {
-			const struct cell *e = &line[c]; uint16_t f = e->fg, b = e->bg;
+			const struct cell *e = &line[c]; uint16_t f = e->fg, b = e->bg; int w = 1, x = X0 + c * fw, y = Y0 + r * fh;
+			if (e->ch == WIDE2) continue;                           /* drawn with the column before */
+			if (c + 1 < cols && line[c + 1].ch == WIDE2) w = 2;
 			if (e->attr & A_REV) { uint16_t t = f; f = b; b = t; }
 			if (m_cursor && !sb_off && k == cy && c == cx) { f = NZK_BG; b = NZK_HI; }
 			if (e->ch == ' ' && b == DEF_BG && !(e->attr & A_UNDER)) continue;
-			nzf_cell(font, X0 + c * fw, Y0 + r * fh, e->ch, f, b);
-			if (e->attr & A_UNDER) nzui_rect(X0 + c * fw, Y0 + r * fh + fh - 1, fw, 1, f);
+			if (b != DEF_BG) nzui_rect(x, y, fw * w, fh, b);
+			if (e->ch != ' ' && !draw_shape(e->ch, x, y, f)) {
+				char u8[8]; int n = 0, gw; unsigned u = e->ch;
+				if (u < 0x80) u8[n++] = (char)u;
+				else if (u < 0x800) { u8[n++] = (char)(0xC0 | u >> 6); u8[n++] = (char)(0x80 | (u & 0x3F)); }
+				else if (u < 0x10000) { u8[n++] = (char)(0xE0 | u >> 12); u8[n++] = (char)(0x80 | (u >> 6 & 0x3F)); u8[n++] = (char)(0x80 | (u & 0x3F)); }
+				else { u8[n++] = (char)(0xF0 | u >> 18); u8[n++] = (char)(0x80 | (u >> 12 & 0x3F)); u8[n++] = (char)(0x80 | (u >> 6 & 0x3F)); u8[n++] = (char)(0x80 | (u & 0x3F)); }
+				u8[n] = 0;
+				gw = nzui_cells(u8);
+				nzui_textn(x + (gw < w ? (w - gw) * fw / 2 : 0), y, f, w, u8);
+			}
+			if (e->attr & A_UNDER) nzui_rect(x, y + fh - 1, fw * w, 1, f);
 		}
 	}
 }
@@ -352,7 +456,7 @@ static void draw(void)
 {
 	if (cfg.title) { char t[24] = "Fn+H:menu"; if (sb_off) snprintf(t, sizeof(t), "-%d lines", sb_off); nzk_scrolling = 0; nzk_title("NimbleTerm", t); }
 	draw_cells();
-	if (scrolling) nzk_footer("F/X:line  Z/C:page  Esc:back");
+	if (scrolling) nzk_footer("F/X:line  Z/C:page  \u238B:back");
 	nzk_end();
 	dirty = 0;
 }
@@ -422,8 +526,7 @@ static void cfg_load(void)
 	snprintf(p, sizeof(p), "%s/config", nza_config_dir("nz-term"));
 	if (!(f = fopen(p, "r"))) return;
 	while (fgets(line, sizeof(line), f)) {
-		if (!strncmp(line, "size=", 5)) cfg.size = atoi(line + 5) >= 0 && atoi(line + 5) <= 2 ? atoi(line + 5) : 1;
-		else if (!strncmp(line, "title=", 6)) cfg.title = !!atoi(line + 6);
+		if (!strncmp(line, "title=", 6)) cfg.title = !!atoi(line + 6);
 	}
 	fclose(f);
 }
@@ -431,7 +534,7 @@ static void cfg_save(void)
 {
 	char p[PATH_MAX]; FILE *f;
 	snprintf(p, sizeof(p), "%s/config", nza_config_dir("nz-term"));
-	if ((f = fopen(p, "w"))) { fprintf(f, "size=%d\ntitle=%d\n", cfg.size, cfg.title); fclose(f); }
+	if ((f = fopen(p, "w"))) { fprintf(f, "title=%d\n", cfg.title); fclose(f); }
 }
 static int do_help(void)
 {
@@ -444,7 +547,7 @@ static int do_help(void)
 		"Fn + F X Z C   arrow keys",
 		"Fn + K N L M   Home End PgUp PgDn",
 		"Fn + 1 ... 0   F1 ... F10",
-		"Fn+Backspace   Delete",
+		"Fn+\u232B         Delete",
 		"The key at the top left is ` and",
 		"        with Fn it is Esc",
 	};
@@ -453,18 +556,15 @@ static int do_help(void)
 /* 0 go on, 1 close the terminal, -1 leave */
 static int do_menu(void)
 {
-	enum { M_SCROLL, M_PASTE, M_SIZE, M_TITLE, M_KEYS, M_CLOSE };
-	static const char *const sizes[] = { "Large, 40 columns", "Medium, 53 columns", "Small, 80 columns" };
-	static int sel; char size[48], title[48]; const char *items[6]; int r;
+	enum { M_SCROLL, M_PASTE, M_TITLE, M_KEYS, M_CLOSE };
+	static int sel; char title[48]; const char *items[5]; int r;
 	for (;;) {
-		snprintf(size, sizeof(size), "Text size: %s", sizes[cfg.size]);
 		snprintf(title, sizeof(title), "Title bar: %s", cfg.title ? "shown" : "not shown");
-		items[M_SCROLL] = "Scroll back"; items[M_PASTE] = "Paste"; items[M_SIZE] = size; items[M_TITLE] = title; items[M_KEYS] = "Keys"; items[M_CLOSE] = "Close the terminal";
-		if ((r = nzk_pick("NimbleTerm", items, 6, &sel)) <= 0) return r;
+		items[M_SCROLL] = "Scroll back"; items[M_PASTE] = "Paste"; items[M_TITLE] = title; items[M_KEYS] = "Keys"; items[M_CLOSE] = "Close the terminal";
+		if ((r = nzk_pick("NimbleTerm", items, 5, &sel)) <= 0) return r;
 		switch (sel) {
 		case M_SCROLL: scrolling = 1; if (!sb_off && sb_n) sb_off = 1; return 0;
 		case M_PASTE: paste(); return 0;
-		case M_SIZE: cfg.size = (cfg.size + 1) % 3; set_size(1); cfg_save(); break;
 		case M_TITLE: cfg.title = !cfg.title; set_size(1); cfg_save(); break;
 		case M_KEYS: if (do_help() < 0) return -1; break;
 		case M_CLOSE:
@@ -477,7 +577,7 @@ static int do_menu(void)
 
 static int start_child(const char *dir, char **cmd)
 {
-	struct winsize ws = { (unsigned short)rows, (unsigned short)cols, (unsigned short)(cols * font->w), (unsigned short)(rows * font->h) };
+	struct winsize ws = { (unsigned short)rows, (unsigned short)cols, (unsigned short)(cols * nzui_cw), (unsigned short)(rows * nzui_ch) };
 	if ((child = forkpty(&master, NULL, NULL, &ws)) < 0) return -1;
 	if (child == 0) {
 		static const int sigs[] = { SIGINT, SIGQUIT, SIGTSTP, SIGPIPE, SIGTERM, SIGHUP, SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL, SIGCHLD };
@@ -552,6 +652,9 @@ int main(int argc, char **argv)
 			if (!nav || sb_off <= 0) { sb_off = 0; scrolling = 0; }
 			if (nav || ev.key == KEY_ESC || ev.key == KEY_ENTER || ev.key == KEY_Q) continue;       /* these only end the scrolling */
 		}
+		/* a held key repeats only for moving (STYLE.md, Keys): the arrows, Home/End, PgUp/PgDn */
+		if (ev.value == 2 && ev.key != KEY_UP && ev.key != KEY_DOWN && ev.key != KEY_LEFT && ev.key != KEY_RIGHT &&
+		    ev.key != KEY_HOME && ev.key != KEY_END && ev.key != KEY_PAGEUP && ev.key != KEY_PAGEDOWN) continue;
 		key_to_program(&ev);
 	}
 	nza_raw_keys(0);
@@ -562,7 +665,7 @@ int main(int argc, char **argv)
 		if (master >= 0) close(master);
 		if (!ended) { if (front > 1 && front != child) kill(-front, SIGHUP); kill(-child, SIGHUP); kill(-child, SIGCONT); }
 		for (int i = 0; i < 75 && waitpid(child, &status, WNOHANG) == 0; i++) { if (i == 50) kill(-child, SIGKILL); usleep(20000); }
-		if (ended && r >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 127 && now_s() - started < 3) { draw(); nzk_message("Terminal", cmd ? cmd[0] : "The shell", "could not be started"); }
+		if (ended && r >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 127 && now_s() - started < 3) { draw(); nzk_message("NimbleTerm", cmd ? cmd[0] : "The shell", "could not be started"); }
 	}
 	cfg_save();
 	nza_stop();

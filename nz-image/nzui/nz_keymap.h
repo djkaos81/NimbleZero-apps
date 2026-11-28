@@ -1,4 +1,5 @@
-/* nz_keymap.h - Cardputer Zero "Sym" layer.
+/* SPDX-License-Identifier: MIT
+ * nz_keymap.h - Cardputer Zero "Sym" layer.
  *
  * The vendor keyboard driver (tca8418_keypad_m5stack) has three key tables: base, Fn and
  * Sym.  A symbol such as '!' cannot be expressed as one plain key code, so in the Sym

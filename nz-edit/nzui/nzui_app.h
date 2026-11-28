@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: MIT
  *
  * nzui_app.h - what NimbleZero apps with typed text share, on top of nzui_kit.h:
  *
@@ -275,11 +275,11 @@ int nza_pick_file(const char *title, char *dir, size_t dirsize, char *out, size_
 		nzk_list_fit(&l, rows);
 		nzk_begin(); nzk_title(title, NULL); nzk_subline(dir, 1);
 		for (int i = 0; i < rows && l.top + i < l.n; i++) {
-			struct nza__ent *x = &e[l.top + i]; char sz[12] = "";
+			struct nza__ent *x = &e[l.top + i]; char sz[24] = "";
 			if (!x->dir) { if (x->size >= 1 << 20) snprintf(sz, sizeof(sz), "%lldM", x->size >> 20); else snprintf(sz, sizeof(sz), "%lldK", (x->size + 1023) >> 10); }
 			nzk_row(0, NZK_LIST_Y + i * NZK_ROW_H, nzui_w, l.top + i == l.sel, x->dir ? NZK_LINK : NZK_TEXT, x->dir ? "/" : " ", x->name, sz[0] ? sz : NULL);
 		}
-		if (!l.n) nzk_text(12, NZK_LIST_Y, NZK_MUTED, 36, accept ? "(nothing to open here)" : "(empty)");
+		if (!l.n) nzk_text(12, NZK_LIST_Y, NZK_MUTED, NZK_COLS - 4, accept ? "(nothing to open here)" : "(empty)");
 		nzk_scrollbar(nzui_w - 2, NZK_LIST_Y, rows * NZK_ROW_H, l.top, l.n, rows);
 		nzk_footer(footer ? footer : "Enter:open  Backspace:folder above");
 		nzk_end();

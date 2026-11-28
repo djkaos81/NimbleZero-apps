@@ -27,9 +27,8 @@
 #include <sys/stat.h>
 #include <linux/input-event-codes.h>
 #include "nzui_app.h"
-#include "nzui_fonts.h"
 
-#define VERSION   "0.1.0"
+#define VERSION   "0.2.0"
 #define FILE_MAX  (8 << 20)             /* larger files: the first 8M, read only */
 #define UNDO_MAX  4000
 #define HEXW      8
@@ -42,15 +41,15 @@ static int sel, my, mx;                 /* a selection runs from (my, mx) to the
 static int modified, viewing, crlf, bom, final_nl = 1, cut_short, is_new;
 static char path[PATH_MAX], fname[NAME_MAX + 1], find_text[64];
 static unsigned char *hexbuf; static long hexlen; static int hextop;      /* a file that is not text */
-static struct { int wrap, small, tab, indent; } cfg = { 1, 0, 4, 1 };
+static struct { int wrap, tab, indent; } cfg = { 1, 4, 1 };
 static char *clip; static int clipn;
 
 static int COLS, ROWS, CW, RH, X0;
 static void geometry(void)
 {
-	CW = cfg.small ? 6 : 8; RH = cfg.small ? 9 : 10; X0 = 4;
-	COLS = (nzui_w - X0 - 4) / CW;                                  /* 39 or 52 */
-	ROWS = (nzui_h - NZK_SUB_Y - NZK_FOOT_H - 1) / RH;              /* 14 or 16 */
+	CW = nzui_cw; RH = NZK_ROW_H; X0 = 4;                          /* the system font's cell */
+	COLS = (nzui_w - X0 - 4) / CW;                                  /* 39 */
+	ROWS = (nzui_h - NZK_SUB_Y - NZK_FOOT_H - 1) / RH;              /* 14 */
 }
 
 /* ---------------- settings ---------------- */
@@ -63,7 +62,6 @@ static void cfg_load(void)
 		char *v = strchr(line, '='); if (!v) continue;
 		*v++ = 0;
 		if (!strcmp(line, "wrap")) cfg.wrap = !!atoi(v);
-		else if (!strcmp(line, "small")) cfg.small = !!atoi(v);
 		else if (!strcmp(line, "tab")) cfg.tab = atoi(v) == 2 || atoi(v) == 8 ? atoi(v) : 4;
 		else if (!strcmp(line, "indent")) cfg.indent = !!atoi(v);
 	}
@@ -74,7 +72,7 @@ static void cfg_save(void)
 	char p[PATH_MAX]; FILE *f;
 	snprintf(p, sizeof(p), "%s/config", nza_config_dir("nz-edit"));
 	if (!(f = fopen(p, "w"))) return;
-	fprintf(f, "wrap=%d\nsmall=%d\ntab=%d\nindent=%d\n", cfg.wrap, cfg.small, cfg.tab, cfg.indent);
+	fprintf(f, "wrap=%d\ntab=%d\nindent=%d\n", cfg.wrap, cfg.tab, cfg.indent);
 	fclose(f);
 }
 
@@ -222,24 +220,41 @@ static void clip_get(void)
 	close(fd);
 }
 
-/* ---------------- columns: a tab is several cells, a UTF-8 character one ---------------- */
-static int cells(const struct line *l, int upto)
+/* ---------------- columns ----------------
+ * Every character takes the cells the system font gives it (Chinese, Japanese and Korean
+ * two, accents that combine with the letter before none), a tab up to the next tab stop, a
+ * control byte one (shown as '?').  With long lines folded, a character that would not fit
+ * whole at the end of a screen row starts the next one: the cells it skips belong to the row
+ * before.  cells() and byte_at() both count that way, so row = cells / COLS everywhere. */
+static int place(const struct line *l, int i, int c, int *w, int *k)  /* where the character at i starts */
 {
-	int c = 0;
-	for (int i = 0; i < upto && i < l->len; i++) {
-		unsigned char b = (unsigned char)l->s[i];
-		if (b == '\t') c += cfg.tab - c % cfg.tab; else if ((b & 0xC0) != 0x80) c++;
+	unsigned char b = (unsigned char)l->s[i];
+	*k = 1;
+	while (i + *k < l->len && *k < 4 && ((unsigned char)l->s[i + *k] & 0xC0) == 0x80) (*k)++;
+	if (b == '\t') { *w = cfg.tab - c % cfg.tab; return c; }
+	if (b < 0x20 || b == 0x7f) *w = 1;
+	else if (b < 0x80) *w = 1;
+	else { char one[8]; memcpy(one, l->s + i, (size_t)*k); one[*k] = 0; *w = nzui_cells(one); }
+	if (cfg.wrap && *w > 1 && c % COLS + *w > COLS) c += COLS - c % COLS;
+	return c;
+}
+static int cells(const struct line *l, int upto)       /* the cell where the character at upto starts */
+{
+	int c = 0, i = 0, w, k;
+	while (i < l->len) {
+		int at = place(l, i, c, &w, &k);
+		if (i >= upto) return at;
+		c = at + w; i += k;
 	}
 	return c;
 }
 static int byte_at(const struct line *l, int cell)     /* the character that covers this cell */
 {
-	int c = 0, i = 0;
+	int c = 0, i = 0, w, k;
 	while (i < l->len) {
-		unsigned char b = (unsigned char)l->s[i]; int w = b == '\t' ? cfg.tab - c % cfg.tab : 1, k = 1;
-		if (c + w > cell) break;
-		while (i + k < l->len && ((unsigned char)l->s[i + k] & 0xC0) == 0x80) k++;
-		c += w; i += k;
+		int at = place(l, i, c, &w, &k);
+		if (at + (w ? w : 1) > cell) break;
+		c = at + w; i += k;
 	}
 	return i;
 }
@@ -362,11 +377,6 @@ static int text_save(const char *p)                     /* 0 ok, -1 errno */
 }
 
 /* ---------------- drawing ---------------- */
-static void put(int x, int y, int ch, uint16_t c)
-{
-	char s[2] = { (char)ch, 0 };
-	if (cfg.small) nzf_text(&nzf_6x8, x, y, c, s, 1); else nzui_text(x, y, c, "%s", s);
-}
 static int in_sel(int y, int x)
 {
 	int ay = my, ax = mx, by = cy, bx = cx;
@@ -378,23 +388,21 @@ static void draw_row(int y, int sub, int py)
 {
 	const struct line *l = &L[y]; int first = cfg.wrap ? sub * COLS : hscroll, c = 0;
 	for (int i = 0; i <= l->len; ) {
-		unsigned char b = i < l->len ? (unsigned char)l->s[i] : ' '; int w = 1, k = 1, ch = b, s = in_sel(y, i);
+		int w = 1, k = 1, at = c, s = in_sel(y, i), col; char one[8] = " ";
 		if (i < l->len) {
-			if (b == '\t') { w = cfg.tab - c % cfg.tab; ch = ' '; }
-			else if (b >= 0x80) {
-				char one[8], a[8];
-				while (i + k < l->len && k < 4 && ((unsigned char)l->s[i + k] & 0xC0) == 0x80) k++;
-				memcpy(one, l->s + i, (size_t)k); one[k] = 0; nzk_ascii(a, sizeof(a), one); ch = a[0] ? a[0] : '?';
-			} else if (b < 32 || b == 127) ch = '?';
+			unsigned char b = (unsigned char)l->s[i];
+			at = place(l, i, c, &w, &k);
+			if (b == '\t') one[0] = ' ';
+			else if (b < 0x20 || b == 0x7f) one[0] = '?';
+			else { memcpy(one, l->s + i, (size_t)k); one[k] = 0; }
 		}       /* i == len: the line end, shown as selected when the selection goes on behind it */
-		for (int j = 0; j < w; j++, c++) {
-			int col = c - first;
-			if (col < 0 || col >= COLS) continue;
-			if (s) nzui_rect(X0 + col * CW, py - 1, CW, RH, NZK_BAR);
-			if (ch != ' ' && j == 0) put(X0 + col * CW, py, ch, s ? NZK_TEXT : NZK_TEXT2);
+		col = at - first;
+		if (col >= COLS) break;
+		if (col >= 0 && col + w <= COLS) {     /* only whole characters (sideways scrolling may cut one) */
+			if (s) nzui_rect(X0 + col * CW, py - 1, CW * (w ? w : 1), RH, NZK_BAR);
+			if (one[0] != ' ') nzui_textn(X0 + col * CW, py, s ? NZK_TEXT : NZK_TEXT2, w, one);
 		}
-		if (c - first >= COLS) break;
-		i += k;
+		c = at + w; i += k;
 	}
 	if (!cfg.wrap && hscroll > 0) nzui_rect(0, py, 2, RH - 2, NZK_MUTED);                   /* more to the left */
 	if (!cfg.wrap && cells(l, l->len) > hscroll + COLS) nzui_rect(nzui_w - 5, py, 2, RH - 2, NZK_MUTED);
@@ -414,10 +422,10 @@ static void draw_hex(void)
 			else { o += snprintf(t + o, sizeof(t) - (size_t)o, "   "); asc[j] = ' '; }
 		}
 		asc[HEXW] = 0;
-		nzui_text(4, y, NZK_MUTED, "%.6s", t); nzui_text(4 + 7 * 8, y, NZK_TEXT, "%s", t + 7); nzui_text(4 + 31 * 8, y, NZK_LINK, "%s", asc);
+		nzui_text(4, y, NZK_MUTED, "%.6s", t); nzui_text(4 + 7 * nzui_cw, y, NZK_TEXT, "%s", t + 7); nzui_text(4 + 31 * nzui_cw, y, NZK_LINK, "%s", asc);
 	}
 	nzk_scrollbar(nzui_w - 2, NZK_SUB_Y, rows * NZK_ROW_H, hextop, (int)n, rows);
-	nzk_footer("F/X:line  Z/C:page  Esc:back");
+	nzk_footer("F/X:line  Z/C:page  \u238B:back");
 	nzk_end();
 }
 static void draw(void)
@@ -443,7 +451,7 @@ static void draw(void)
 		draw_row(y, s, py);
 		if (!viewing && y == cy && (cfg.wrap ? cells(&L[cy], cx) / COLS == s : 1)) {
 			int col = cells(&L[cy], cx) - (cfg.wrap ? s * COLS : hscroll);
-			if (col >= 0 && col < COLS) nzui_rect(X0 + col * CW, py + 8, CW, cfg.small ? 1 : 2, NZK_HI);
+			if (col >= 0 && col < COLS) nzui_rect(X0 + col * CW, py + nzui_ch, CW, 2, NZK_HI);   /* a bar under the cell */
 		}
 		if (r == ROWS - 1 || !row_step(&y, &s, 1)) break;
 	}
@@ -451,7 +459,7 @@ static void draw(void)
 	if (top || topsub || row_step(&y, &s, 1))       /* not everything fits on the screen */
 		nzk_scrollbar(nzui_w - 2, NZK_SUB_Y, ROWS * RH, before, total + ROWS - 1, ROWS);
 	if (viewing) nzk_footer(cut_short ? "F/X:line  Z/C:page  S:find" : "F/X:line  Z/C:page  S:find  E:edit");
-	else nzk_footer(sel ? "Ctrl+C:copy  Ctrl+X:cut  Esc:menu" : "Ctrl+S:save  Ctrl+F:find  Esc:menu");
+	else nzk_footer(sel ? "Ctrl+C:copy  Ctrl+X:cut  \u238B:menu" : "Ctrl+S:save  Ctrl+F:find  \u238B:menu");
 	nzk_end();
 }
 
@@ -490,7 +498,7 @@ static int ask_changes(void)
 	static const int keys[] = { KEY_ENTER, KEY_D }; char l1[64]; int r;
 	if (!modified) return 1;
 	snprintf(l1, sizeof(l1), "%.24s has changes.", fname[0] ? fname : "New file");
-	r = nzk_ask("Leave", l1, "Save them?", "Enter:save  D:don't save  Esc:back", keys, 2);
+	r = nzk_ask("Leave", l1, "Save them?", "\u21B5:save  D:don't save  \u238B:back", keys, 2);
 	if (r < 0) return -1;
 	if (r == KEY_D) return 1;
 	if (r == KEY_ENTER) return save();
@@ -563,25 +571,23 @@ static void do_paste(void)
 static void opt_value(int i, char *b, size_t n)
 {
 	if (i == 0) snprintf(b, n, "%s", cfg.wrap ? "Fold" : "Scroll sideways");
-	else if (i == 1) snprintf(b, n, "%s", cfg.small ? "Small" : "Normal");
-	else if (i == 2) snprintf(b, n, "%d", cfg.tab);
+	else if (i == 1) snprintf(b, n, "%d", cfg.tab);
 	else snprintf(b, n, "%s", cfg.indent ? "On" : "Off");
 }
 static void opt_change(int i, int d)
 {
-	if (i == 0) cfg.wrap = !cfg.wrap; else if (i == 1) cfg.small = !cfg.small;
-	else if (i == 2) cfg.tab = d > 0 ? (cfg.tab == 2 ? 4 : cfg.tab == 4 ? 8 : 2) : (cfg.tab == 8 ? 4 : cfg.tab == 4 ? 2 : 8);
+	if (i == 0) cfg.wrap = !cfg.wrap;
+	else if (i == 1) cfg.tab = d > 0 ? (cfg.tab == 2 ? 4 : cfg.tab == 4 ? 8 : 2) : (cfg.tab == 8 ? 4 : cfg.tab == 4 ? 2 : 8);
 	else cfg.indent = !cfg.indent;
 }
 static int do_options(void)
 {
 	static const struct nzk_option o[] = {
 		{ "Long lines", "Fold: go on in the next row", opt_value, opt_change },
-		{ "Text size", "Normal: 39 columns  Small: 52", opt_value, opt_change },
 		{ "Tab width", "Columns from one tab stop to the next", opt_value, opt_change },
 		{ "Keep the indent", "A new line starts under the one above", opt_value, opt_change },
 	};
-	static int s; int r = nzk_options("Options", o, 4, &s);
+	static int s; int r = nzk_options("Options", o, 3, &s);
 	cfg_save(); geometry(); hscroll = 0; topsub = 0; want = -1;
 	return r;
 }
@@ -598,8 +604,8 @@ static int do_help(void)
 		"Ctrl+C / X / V   copy / cut / paste",
 		"   (no selection: the whole line)",
 		"Ctrl+Z  undo        Ctrl+Y  redo",
-		"Ctrl+O  options     Esc  menu",
-		"Fn+Backspace  delete to the right",
+		"Ctrl+O  options     \u238B  menu",
+		"Fn+\u232B  delete to the right",
 	};
 	static const char *const vw[] = {
 		"F / X   one row up / down",
@@ -610,7 +616,7 @@ static int do_help(void)
 		"E       edit this file",
 		"A / D   sideways (lines not folded)",
 		"O       options      H  this page",
-		"Esc     back",
+		"\u238B       back",
 	};
 	return viewing ? nzk_help("Keys", "v" VERSION, vw, 9) : nzk_help("Keys", "v" VERSION, ed, 12);
 }
@@ -691,6 +697,9 @@ static int edit_loop(void)
 			continue;
 		}
 		if (nza_ctrl || nza_alt) continue;
+		/* a held key repeats only for moving (STYLE.md, Keys) */
+		if (ev.value != 1 && ev.key != KEY_UP && ev.key != KEY_DOWN && ev.key != KEY_PAGEUP && ev.key != KEY_PAGEDOWN &&
+		    ev.key != KEY_LEFT && ev.key != KEY_RIGHT && ev.key != KEY_HOME && ev.key != KEY_END) continue;
 		switch (ev.key) {
 		case KEY_UP: move_rows(-1); continue;
 		case KEY_DOWN: move_rows(1); continue;
@@ -778,7 +787,7 @@ int main(int argc, char **argv)
 		const char *home = getenv("HOME");
 		if (!getcwd(dir, sizeof(dir)) || !strcmp(dir, "/opt/nz-edit")) snprintf(dir, sizeof(dir), "%s", home && *home ? home : "/");
 		while (r >= 0) {
-			r = nza_pick_file("Text Editor", dir, sizeof(dir), chosen, sizeof(chosen), accept_any, 1, "Enter:open  N:new file", KEY_N);
+			r = nza_pick_file("Text Editor", dir, sizeof(dir), chosen, sizeof(chosen), accept_any, 1, "\u21B5:open  N:new file", KEY_N);
 			if (r < 0) break;
 			if (r == 2) {
 				char name[NAME_MAX + 1] = "";
