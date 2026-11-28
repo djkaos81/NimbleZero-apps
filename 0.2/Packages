@@ -14,49 +14,49 @@ Size: 18900
 SHA256: 5f717a0eecc839e5c7d42121f9df9c308637afa2f5c90db5607133a26f9d8a30
 
 Package: nz-commander
-Version: 0.2.0
+Version: 0.3.0
 Architecture: arm64
 Maintainer: NimbleZero <https://github.com/djkaos81/NimbleZero>
 Depends: libc6 (>= 2.38)
-Installed-Size: 164
+Installed-Size: 112
 Section: utils
 Priority: optional
 NZ-Title: NimbleCommander
 Description: File manager with two panes: copy, move, rename, delete, view
  Copy, move, view files
-Filename: nz-commander_0.2.0_arm64.deb
-Size: 34020
-SHA256: f5a537c7be32efa1f76f382338e681207035addf191feea725170c231185587c
+Filename: nz-commander_0.3.0_arm64.deb
+Size: 40006
+SHA256: fcac309ea8f14d9eb6d92febe9e30027c7b1ce18882b95feeb50f0f696f2da3c
 
 Package: nz-edit
-Version: 0.1.0
+Version: 0.2.0
 Architecture: arm64
 Maintainer: NimbleZero <https://github.com/djkaos81/NimbleZero>
 Depends: libc6 (>= 2.38)
-Installed-Size: 164
+Installed-Size: 116
 Section: editors
 Priority: optional
 NZ-Title: Text Editor
 Description: Text viewer and editor: find, copy and paste, undo
  View and edit text files
-Filename: nz-edit_0.1.0_arm64.deb
-Size: 36192
-SHA256: 30f1025697d9f849ea503835a5c3842643acc6fe9d62d68efa6fe424a3d66cbd
+Filename: nz-edit_0.2.0_arm64.deb
+Size: 40478
+SHA256: b1ac6c29f51a7af4725001ee79ca014b2f2adc3a70bccd501d407bc2c6c0af95
 
 Package: nz-image
-Version: 0.1.0
+Version: 0.2.0
 Architecture: arm64
 Maintainer: NimbleZero <https://github.com/djkaos81/NimbleZero>
 Depends: libc6 (>= 2.38)
-Installed-Size: 164
+Installed-Size: 168
 Section: graphics
 Priority: optional
 NZ-Title: Image Viewer
 Description: Picture viewer: zoom, turn, the other pictures of a folder
  JPEG, PNG, BMP, GIF pictures
-Filename: nz-image_0.1.0_arm64.deb
-Size: 62120
-SHA256: 58cbc7f4032bc68df82c33450d52f5377af758159f01f0a63461386bed160ccc
+Filename: nz-image_0.2.0_arm64.deb
+Size: 68538
+SHA256: feeade88e88ba8994c86d67d3820c0da110308cb442c869b380fe524c4a730b4
 
 Package: nz-player
 Version: 0.3.10
@@ -89,16 +89,16 @@ Size: 12140
 SHA256: cae047c0ee9573bb2183ec9650d0b53bccbe024cb48997694ab49ed86c64b65d
 
 Package: nz-term
-Version: 0.1.0
+Version: 0.2.0
 Architecture: arm64
 Maintainer: NimbleZero <https://github.com/djkaos81/NimbleZero>
 Depends: libc6 (>= 2.38)
-Installed-Size: 164
+Installed-Size: 112
 Section: utils
 Priority: optional
 NZ-Title: NimbleTerm
-Description: Terminal with scrollback, three text sizes and paste
- Terminal: scrollback, three text sizes
-Filename: nz-term_0.1.0_arm64.deb
-Size: 35320
-SHA256: 72c587b71615ca857a6ab6efd9d35fd372087f069023a4fe11e03a015d907bf1
+Description: Terminal with scrollback, Unicode text and paste
+ Terminal: scrollback, Unicode text
+Filename: nz-term_0.2.0_arm64.deb
+Size: 39166
+SHA256: 6ebf042fce5ed3b93340584fc65346f4c4ec639a33db4d4625bfa1645eb13c5f
