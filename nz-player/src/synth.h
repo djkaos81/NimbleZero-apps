@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 #define SYNTH_RATE 48000
-enum { SYN_MOD = 1, SYN_GME, SYN_SID };
+enum { SYN_MOD = 1, SYN_GME, SYN_SID, SYN_XSF };
 struct AVFormatContext;
 int  synth_kind(const char *path);                 /* 0 if not computed music */
 const char *synth_extensions(void);                /* space-separated */

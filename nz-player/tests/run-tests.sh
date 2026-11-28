@@ -81,6 +81,13 @@ K="enter,wait:10000,shot:$W/m1.ppm,down,enter,wait:5000,n,wait:3000,shot:$W/m2.p
 HOME="$W/mus" NZP_CONFIG_DIR="$W/cfgm" NZP_AUDIO_DUMP="$W/m.pcm" NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
 ok "tracker module to its end, SID tune: next song of the file" "[ $rc -eq 0 ] && grep -q 'ProTracker.*, file, 8 s' '$W/log' && [ \$(grep -c 'C64 SID: picture none' '$W/log') -eq 2 ] && [ \$(colours $W/m1.ppm) -lt 40 ] && [ \$(stat -c %s '$W/m.pcm') -gt 1500000 ]"
 
+# nz-lib-xsf: a GSF made for the tests (a Game Boy Advance program that plays a tone for 4 s,
+# then a 1 s fade): exactly 5 s of sound, titles from its tags
+mkdir -p "$W/xsf" "$W/cfgx"; cp "$(dirname "$0")/media/tone.gsf" "$W/xsf/"
+K="enter,wait:7000,shot:$W/x1.ppm,esc,wait:100"
+HOME="$W/xsf" NZP_CONFIG_DIR="$W/cfgx" NZP_AUDIO_DUMP="$W/x.pcm" NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
+ok "GSF (nz-lib-xsf): 5 s of sound, then back to the list" "[ $rc -eq 0 ] && grep -q 'Game Boy Advance: .*, file, 5 s' '$W/log' && [ \$(stat -c %s '$W/x.pcm') -ge 960000 ] && [ \$(stat -c %s '$W/x.pcm') -le 960800 ] && [ \$(colours $W/x1.ppm) -lt 40 ]"
+
 # The GPU code path of the player, with the stand-in decoder of tests/hwdec_fake.c ("make fake"):
 #   NZP_TEST_FAKE=1 tests/run-tests.sh ./nz-player-fake
 # subtitles: a file next to the video (Windows-1252, to test the conversion) and a track inside it

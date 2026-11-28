@@ -73,13 +73,15 @@ others, and they play, queue, seek and visualize like any sound file:
 | Tracker modules | MOD, XM, IT, S3M, MPTM, MED, OKT, 669, ULT, UMX and about 40 more | libopenmpt 0.7.13 |
 | Game consoles | NSF, NSFE (NES), SPC (SNES), VGM, VGZ, GYM (Sega and others), GBS (Game Boy), HES (PC Engine), KSS (MSX), AY (ZX Spectrum), SAP (Atari) | libgme 0.6.5 |
 | Commodore 64 | SID (PSID, RSID) | libsidplayfp 2.16.1 (reSID) |
+| PlayStation 1 and 2, Nintendo DS, Game Boy Advance, Nintendo 64 | PSF, PSF2, 2SF, GSF, USF and their mini files (`.minipsf` with `.psflib` and so on) | nz-lib-xsf 1.0.0 (`../nz-lib-xsf`) |
 
 The music is computed while it plays (48 kHz stereo). A file with several songs (an NSF
 holds a whole game's music, a SID often has sub-tunes) plays them one after another; **N**
 and **P** go to the next and previous song of the file before moving on to the next file,
 and Now Playing shows "Track 3 of 12". Music that would repeat forever gets a length: the
-one the file gives, else two loops or 2:30 for console music (libgme), 3:00 for SID, and
-fades out at the end. SID lengths come from the High Voltage SID Collection's
+one the file gives, else two loops or 2:30 for console music (libgme) and xSF, 3:00 for SID,
+and fades out at the end. A PSF or 2SF that follows another of the same kind in the queue
+starts after a short pause (their emulators exist once per program). SID lengths come from the High Voltage SID Collection's
 `Songlengths.md5` if it is found (`~/.config/nz-player/`, or beside the tune or in a folder
 above it, as in an unpacked HVSC). Seeking in a SID tune works by playing it through
 silently and can take a moment. The pattern view for modules and the voice view for chip
@@ -400,7 +402,8 @@ libraries, so the build takes them from elsewhere:
   and libsidplayfp 2.16.1 (`sidplayfp/`), and `lib/` with `libgme.so*` and
   `libsidplayfp.so*` from the packages `nz-lib-libgme` and `nz-lib-libsidplayfp` (or built
   with `source-info/sources-added/nimblezero-music-libs/` of package set 0.2 in
-  NimbleZero-dependencies, which makes those packages).
+  NimbleZero-dependencies, which makes those packages); `nzxsf.h` and `libnzxsf.so*` from
+  `../nz-lib-xsf` (`make CROSS=aarch64-linux-`).
 
 `nz-mkdeb` here is a copy of the SDK's `tools/nz-mkdeb` (since SDK commit 95e49ba it
 writes the Store's fields `NZ-Title`, `Section` and `Description`).
@@ -410,12 +413,11 @@ Test hooks, any build: `NZP_HEADLESS=1` (no screen or keyboard),
 screenshots), `NZP_AUDIO=pulse|alsa|none`, `NZP_CONFIG_DIR`, `NZP_DEBUG=1`,
 `NZP_STREAMS_DIR` (folder of tab Stream), `NZP_AUDIO_DUMP=file` (every sample written to
 the sound output, with silence wherever the output would have run dry: the gapless test
-checks its length). `tests/run-tests.sh` has 16 checks since 0.5.0 (`tests/media/`: a
-small MOD and a two-song SID made for the tests).
+checks its length). `tests/run-tests.sh` has 17 checks since 0.5.1 (`tests/media/`: a
+small MOD, a two-song SID and a GSF made for the tests).
 
 ## Not in this version
 
 Hardware decoding of HEVC (the chip decodes H.264 and MPEG-4 only), teletext subtitles,
 a way to type in a stream address on the device, favourites, programme guide (EPG),
-playlists that repeat or shuffle. PSF, 2SF, GSF and USF (planned, in a library
-of their own), pattern view and chip voice view (planned).
+playlists that repeat or shuffle. pattern view and chip voice view (planned).

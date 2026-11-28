@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  * nz-player - music that is computed, not decoded: tracker modules (libopenmpt), game
- * console music (libgme) and C64 SID tunes (libsidplayfp, synth_sid.cpp).
+ * console music (libgme), C64 SID tunes (libsidplayfp, synth_sid.cpp) and PlayStation, DS,
+ * GBA and N64 music (PSF, PSF2, 2SF, GSF, USF: nz-lib-xsf).
  *
  * Such a file reaches the rest of the player as plain sound: an FFmpeg input of raw 16-bit
- * stereo at SYNTH_RATE whose bytes are rendered on demand (synth_avio).  Seeking, the
- * clock, the visualizers and gapless playback then work as for any sound file.
+ * stereo (48 kHz; 44.1 kHz for PSF and PSF2) whose bytes are rendered on demand (synth_avio).
+ * Seeking, the clock, the visualizers and gapless playback then work as for any sound file.
  *
  * A file with several songs (an NSF, a SID with sub-tunes) plays one song per opening; the
  * song is given after the path as "#nzsong=N" (1 = first).  Music that would loop forever
@@ -18,6 +19,7 @@
 #include <libavutil/mem.h>
 #include <libopenmpt/libopenmpt.h>
 #include <gme/gme.h>
+#include <nzxsf.h>
 #include "nzp.h"
 
 #define FADE_S 8.0
@@ -27,6 +29,8 @@ struct synth {
 	openmpt_module *mod;
 	Music_Emu *gme;
 	struct sid *sid;
+	nzxsf *xsf;
+	int rate;                                /* frames per second */
 	int song, songs;                         /* song: 0-based */
 	long long pos, total;                    /* frames rendered so far, frames in all (0: unknown) */
 	long long fade_from;                     /* frame where the fade-out begins (0: none) */
@@ -49,6 +53,7 @@ static int has_ext(const char *p, const char *list)
 #define MOD_EXT "mod xm it s3m mptm stm stx 669 amf ams c67 dbm digi dmf dsm dsym dtm far fmt gdm ice imf ims j2b m15 mdl med mms mo3 mt2 mtm mus nst okt plm psm pt36 ptm puma rtm sfx sfx2 smod st stk stp symmod ult umx wow xmf"
 #define GME_EXT "nsf nsfe spc vgm vgz gbs hes kss ay sap gym"
 #define SID_EXT "sid psid rsid"
+#define XSF_EXT "psf minipsf psf2 minipsf2 2sf mini2sf gsf minigsf usf miniusf"
 
 int synth_kind(const char *path)
 {
@@ -59,9 +64,10 @@ int synth_kind(const char *path)
 	if (has_ext(p, MOD_EXT)) return SYN_MOD;
 	if (has_ext(p, GME_EXT)) return SYN_GME;
 	if (has_ext(p, SID_EXT)) return SYN_SID;
+	if (has_ext(p, XSF_EXT)) return SYN_XSF;
 	return 0;
 }
-const char *synth_extensions(void) { return MOD_EXT " " GME_EXT " " SID_EXT; }
+const char *synth_extensions(void) { return MOD_EXT " " GME_EXT " " SID_EXT " " XSF_EXT; }
 
 static void cp(char *d, size_t n, const char *s) { snprintf(d, n, "%s", s ? s : ""); }
 
@@ -91,7 +97,7 @@ struct synth *synth_open(const char *url, char *err, size_t errn)
 	if ((h = strstr(path, "#nzsong="))) { want = atoi(h + 8) - 1; *h = 0; }
 	if (want < 0) want = 0;
 	if (!s) { snprintf(err, errn, "out of memory"); return NULL; }
-	s->kind = synth_kind(path);
+	s->kind = synth_kind(path); s->rate = SYNTH_RATE;
 	if (s->kind == SYN_MOD) {
 		size_t n = 0; void *b = load(path, &n);
 		if (b) s->mod = openmpt_module_create_from_memory2(b, n, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
@@ -131,6 +137,18 @@ struct synth *synth_open(const char *url, char *err, size_t errn)
 		snprintf(s->format, sizeof(s->format), "C64 SID");
 		s->total = (long long)((len > 0 ? len : 180.0) * SYNTH_RATE);
 		if (len <= 0) s->fade_from = s->total - (long long)(5.0 * SYNTH_RATE);
+	} else if (s->kind == SYN_XSF) {
+		int code = 0, len, fade; const char *t;
+		if (!(s->xsf = nzxsf_open(path, &code, err, errn))) { free(s); return NULL; }
+		s->rate = nzxsf_rate(s->xsf); s->songs = 1;
+		cp(s->title, sizeof(s->title), nzxsf_tag(s->xsf, "title"));
+		cp(s->artist, sizeof(s->artist), nzxsf_tag(s->xsf, "artist"));
+		cp(s->album, sizeof(s->album), nzxsf_tag(s->xsf, "game"));
+		cp(s->date, sizeof(s->date), (t = nzxsf_tag(s->xsf, "year")) ? t : nzxsf_tag(s->xsf, "copyright"));
+		cp(s->format, sizeof(s->format), nzxsf_system(s->xsf));
+		len = nzxsf_length_ms(s->xsf); fade = nzxsf_fade_ms(s->xsf);
+		if (len > 0) s->total = (long long)(len + (fade > 0 ? fade : 0)) * s->rate / 1000;   /* the library fades */
+		else { s->total = 150LL * s->rate; s->fade_from = s->total - (long long)(FADE_S * s->rate); }
 	} else { snprintf(err, errn, "Unknown format"); free(s); return NULL; }
 	return s;
 }
@@ -141,6 +159,7 @@ void synth_close(struct synth *s)
 	if (s->mod) openmpt_module_destroy(s->mod);
 	if (s->gme) gme_delete(s->gme);
 	if (s->sid) sid_close(s->sid);
+	if (s->xsf) nzxsf_close(s->xsf);
 	free(s);
 }
 
@@ -150,11 +169,12 @@ int synth_render(struct synth *s, int16_t *buf, int frames)
 	int n = 0;
 	if (s->total > 0 && s->pos >= s->total) return 0;
 	if (s->total > 0 && s->pos + frames > s->total) frames = (int)(s->total - s->pos);
-	if (s->kind == SYN_MOD) n = (int)openmpt_module_read_interleaved_stereo(s->mod, SYNTH_RATE, (size_t)frames, buf);
+	if (s->kind == SYN_MOD) n = (int)openmpt_module_read_interleaved_stereo(s->mod, s->rate, (size_t)frames, buf);
 	else if (s->kind == SYN_GME) { if (gme_track_ended(s->gme) || gme_play(s->gme, frames * 2, buf)) return 0; n = frames; }
 	else if (s->kind == SYN_SID) n = sid_render(s->sid, buf, frames);
+	else if (s->kind == SYN_XSF) n = nzxsf_render(s->xsf, buf, frames);
 	if (n <= 0) return 0;
-	if (s->kind == SYN_SID && s->fade_from > 0 && s->pos + n > s->fade_from) {   /* libgme fades by itself */
+	if ((s->kind == SYN_SID || s->kind == SYN_XSF) && s->fade_from > 0 && s->pos + n > s->fade_from) {   /* libgme fades by itself */
 		double len = (double)(s->total - s->fade_from);
 		for (int i = 0; i < n; i++) {
 			long long p = s->pos + i;
@@ -171,12 +191,17 @@ int synth_render(struct synth *s, int16_t *buf, int frames)
 int synth_seek(struct synth *s, long long f)
 {
 	if (f < 0) f = 0;
-	if (s->kind == SYN_MOD) { openmpt_module_set_position_seconds(s->mod, (double)f / SYNTH_RATE); s->pos = f; return 0; }
-	if (s->kind == SYN_GME) { if (gme_seek(s->gme, (int)(f * 1000 / SYNTH_RATE))) return -1; s->pos = f; return 0; }
-	if (s->kind == SYN_SID) {                /* only by playing it through, silently */
+	if (s->kind == SYN_MOD) { openmpt_module_set_position_seconds(s->mod, (double)f / s->rate); s->pos = f; return 0; }
+	if (s->kind == SYN_GME) { if (gme_seek(s->gme, (int)(f * 1000 / s->rate))) return -1; s->pos = f; return 0; }
+	if (s->kind == SYN_SID || s->kind == SYN_XSF) {   /* only by playing it through, silently */
 		int16_t tmp[4096 * 2];
-		if (f < s->pos) { if (sid_restart(s->sid)) return -1; s->pos = 0; }
-		while (s->pos < f) { int n = sid_render(s->sid, tmp, f - s->pos > 4096 ? 4096 : (int)(f - s->pos)); if (n <= 0) return -1; s->pos += n; }
+		if (f < s->pos) { if (s->kind == SYN_SID ? sid_restart(s->sid) : nzxsf_restart(s->xsf)) return -1; s->pos = 0; }
+		while (s->pos < f) {
+			int k = f - s->pos > 4096 ? 4096 : (int)(f - s->pos);
+			int n = s->kind == SYN_SID ? sid_render(s->sid, tmp, k) : nzxsf_render(s->xsf, tmp, k);
+			if (n <= 0) return -1;
+			s->pos += n;
+		}
 		return 0;
 	}
 	return -1;
@@ -220,7 +245,7 @@ int synth_avio_open(AVFormatContext **ic, const char *url, char *err, size_t err
 	pb->seekable = AVIO_SEEKABLE_NORMAL;
 	if (!*ic && !(*ic = avformat_alloc_context())) { avio_context_free(&pb); av_free(buf); av_free(v); synth_close(s); return AVERROR(ENOMEM); }
 	(*ic)->pb = pb; (*ic)->flags |= AVFMT_FLAG_CUSTOM_IO;
-	snprintf(t, sizeof(t), "%d", SYNTH_RATE);
+	snprintf(t, sizeof(t), "%d", s->rate);
 	av_dict_set(&o, "sample_rate", t, 0); av_dict_set(&o, "ch_layout", "stereo", 0);
 	r = avformat_open_input(ic, NULL, av_find_input_format("s16le"), &o);
 	av_dict_free(&o);
@@ -234,7 +259,7 @@ int synth_avio_open(AVFormatContext **ic, const char *url, char *err, size_t err
 	av_dict_set(&(*ic)->metadata, "nz_format", s->format, 0);
 	av_dict_set_int(&(*ic)->metadata, "nz_song", s->song + 1, 0);
 	av_dict_set_int(&(*ic)->metadata, "nz_songs", s->songs, 0);
-	if (s->total > 0) (*ic)->duration = s->total * AV_TIME_BASE / SYNTH_RATE;
+	if (s->total > 0) (*ic)->duration = s->total * AV_TIME_BASE / s->rate;
 	return 0;
 }
 

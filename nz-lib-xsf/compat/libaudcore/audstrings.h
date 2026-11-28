@@ -1,0 +1,4 @@
+/* nz-lib-xsf: the parts of Audacious' audstrings.h that its PSF code uses */
+#pragma once
+#include <strings.h>
+static inline int strcmp_nocase(const char *a, const char *b, int len = -1) { return len < 0 ? strcasecmp(a, b) : strncasecmp(a, b, (size_t)len); }
