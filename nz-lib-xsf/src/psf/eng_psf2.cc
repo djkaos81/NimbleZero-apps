@@ -568,7 +568,8 @@ int32_t psf2_start(uint8_t *buffer, uint32_t length)
 /* nz-lib-xsf: one video frame of emulation (what psf2_execute does in a loop) */
 int32_t psf2_step(void (*update)(const void *, int))
 {
-	for (int i = 0; i < 44100 / 60; i++) {
+	extern int psx_irq_failed;
+	for (int i = 0; i < 44100 / 60 && !psx_irq_failed; i++) {
 		SPU2async(update);
 		ps2_hw_slice();
 	}

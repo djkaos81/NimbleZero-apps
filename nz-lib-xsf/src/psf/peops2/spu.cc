@@ -791,8 +791,8 @@ ENDX:   ;
        break;
      }
 
-    if(iSilenceCount < 20)
-     update((u8*)pSpuBuffer,(u8*)pS-(u8*)pSpuBuffer);
+    (void)iSilenceCount;   /* nz-lib-xsf: silence is played too (dropping it put the song out of time), as for PSF */
+    update((u8*)pSpuBuffer,(u8*)pS-(u8*)pSpuBuffer);
 
     pS=(short *)pSpuBuffer;
    }

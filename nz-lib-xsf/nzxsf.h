@@ -18,7 +18,7 @@
 extern "C" {
 #endif
 
-#define NZXSF_VERSION "1.0.0"
+#define NZXSF_VERSION "1.0.1"
 #define NZXSF_BUSY (-2)
 
 typedef struct nzxsf nzxsf;

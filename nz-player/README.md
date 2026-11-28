@@ -54,6 +54,9 @@ The player opens with three tabs; **Tab** goes to the next (Shift+Tab: the one b
   **S** saves the queue as `~/playlists/<name>.m3u`. The queue is kept between runs
   (`~/.config/nz-player/queue.m3u`).
 
+Every new sound stream begins with a quarter second of silence (since 0.5.2): the sound
+chain of the Cardputer lost the first moment of a stream, which cut off the first note.
+
 **Now Playing.** Sound without a picture (music files, internet radio) shows the Now Playing
 screen: the title, artist, album, year, track number and format of the file, with its cover
 art (the picture inside the file) or a visualizer. **V** goes through them: cover art (left
@@ -81,7 +84,9 @@ and **P** go to the next and previous song of the file before moving on to the n
 and Now Playing shows "Track 3 of 12". Music that would repeat forever gets a length: the
 one the file gives, else two loops or 2:30 for console music (libgme) and xSF, 3:00 for SID,
 and fades out at the end. A PSF or 2SF that follows another of the same kind in the queue
-starts after a short pause (their emulators exist once per program). SID lengths come from the High Voltage SID Collection's
+starts after a short pause (their emulators exist once per program). PSF2 support is the Audio Overload
+engine's: some sets do not run in it (Final Fantasy X's does not); such a file is refused
+with "The emulated sound program stopped" instead of playing silence. SID lengths come from the High Voltage SID Collection's
 `Songlengths.md5` if it is found (`~/.config/nz-player/`, or beside the tune or in a folder
 above it, as in an unpacked HVSC). Seeking in a SID tune works by playing it through
 silently and can take a moment. The pattern view for modules and the voice view for chip

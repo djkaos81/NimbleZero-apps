@@ -333,7 +333,8 @@ int32_t psf_start(uint8_t *buffer, uint32_t length)
 /* nz-lib-xsf: one video frame of emulation (what psf_execute does in a loop) */
 int32_t psf_step(void (*update)(const void *, int))
 {
-	for (int i = 0; i < 44100 / 60; i++) {
+	extern int psx_irq_failed;
+	for (int i = 0; i < 44100 / 60 && !psx_irq_failed; i++) {
 		psx_hw_slice();
 		SPUasync(384, update);
 	}

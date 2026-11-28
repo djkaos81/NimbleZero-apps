@@ -20,6 +20,7 @@
 int32_t psf_step(void (*update)(const void *, int));
 int32_t psf2_step(void (*update)(const void *, int));
 void setendless2(int e);
+extern int psx_irq_failed;                   /* psx_hw.cc: the emulated program stopped answering */
 
 /* Nintendo DS (Audacious xsf: DeSmuME) */
 #include "2sf/desmume/NDSSystem.h"
@@ -45,7 +46,7 @@ struct nzxsf {
 	long long pos = 0, end = 0, fade_from = 0;      /* frames; end 0: endless */
 	std::vector<int16_t> pending;                    /* rendered, not yet handed out */
 	size_t pending_at = 0;
-	bool ended = false;
+	bool ended = false, failed = false;
 	/* PlayStation */
 	std::vector<char> file;
 	/* DS */
@@ -119,7 +120,7 @@ static void psx_update(const void *d, int bytes)
 
 static bool psx_start(nzxsf *x)
 {
-	psx_dir = x->dir; psx_owner = x; stop_flag = false; x->ended = false;
+	psx_dir = x->dir; psx_owner = x; stop_flag = false; x->ended = false; psx_irq_failed = 0;
 	if (x->kind == K_PSF) { setendless(0); return psf_start((uint8_t *)x->file.data(), (uint32_t)x->file.size()) == AO_SUCCESS; }
 	setendless2(0);
 	return psf2_start((uint8_t *)x->file.data(), (uint32_t)x->file.size()) == AO_SUCCESS;
@@ -227,6 +228,7 @@ extern "C" int nzxsf_probe(const char *path)
 	return h[3] == K_PSF || h[3] == K_PSF2 || h[3] == K_USF || h[3] == K_GSF || h[3] == K_2SF ? h[3] : 0;
 }
 
+static bool emulate(nzxsf *x);
 static bool start(nzxsf *x)
 {
 	x->pending.clear(); x->pending_at = 0; x->pos = 0; x->ended = false;
@@ -286,6 +288,15 @@ extern "C" nzxsf *nzxsf_open(const char *path, int *code, char *err, size_t errn
 		x->end = (long long)(x->length_ms + fade) * x->rate / 1000;
 	}
 	if (!start(x)) { snprintf(err, errn, "The emulation did not start"); nzxsf_close(x); return nullptr; }
+	if (kind == K_PSF2) {                    /* up to the first sound (5 s at most): does the emulated program run? */
+		for (int i = 0; i < 300 && !x->ended; i++) {
+			bool heard = false;
+			emulate(x);
+			for (int16_t v : x->pending) if (v > 64 || v < -64) { heard = true; break; }
+			if (heard) break;
+		}
+		if (x->failed) { snprintf(err, errn, "The emulated sound program stopped (this PlayStation engine cannot play it)"); nzxsf_close(x); return nullptr; }
+	}
 	*code = 0;
 	return x;
 }
@@ -310,6 +321,8 @@ static bool emulate(nzxsf *x)
 		if (x->ended) return false;
 		psx_owner = x;
 		if (x->kind == K_PSF) psf_step(psx_update); else psf2_step(psx_update);
+		if (psx_irq_failed) { x->ended = true; x->failed = true; }
+		if (getenv("NZXSF_DEBUG")) fprintf(stderr, "nzxsf: step: %zu samples waiting, ended %d, failed %d\n", x->pending.size(), x->ended, psx_irq_failed);
 		return !x->ended || !x->pending.empty();
 	case K_2SF:
 		while (buffer_rope.empty()) { NDS_exec<false>(); SPU_Emulate_user(); if (!execute) return false; }

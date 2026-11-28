@@ -877,7 +877,8 @@ static int open_input(void)
 	}
 	if (cfg.subs && P.n_subs + P.n_sub_files > 0) select_sub(P.n_sub_files ? P.n_subs : 0);   /* a file next to the video first */
 	choose_discard();
-	{ AVDictionaryEntry *nf = av_dict_get(P.ic->metadata, "nz_format", NULL, 0);
+	{ AVDictionaryEntry *nf = av_dict_get(P.ic->metadata, "nz_format", NULL, 0), *ns = av_dict_get(P.ic->metadata, "nz_song", NULL, 0);
+	if (ns) fprintf(stderr, "nz-player: song %s of %s\n", ns->value, av_dict_get(P.ic->metadata, "nz_songs", NULL, 0)->value);
 	fprintf(stderr, "nz-player: %s: picture %s %dx%d, sound %s, %s, %.0f s\n", nf ? nf->value : P.ic->iformat->name, v >= 0 ? P.vcodec : "none", P.vw, P.vh,
 		a >= 0 ? avcodec_get_name(P.ic->streams[a]->codecpar->codec_id) : "none", P.live ? "live" : "file", P.duration);
 	}

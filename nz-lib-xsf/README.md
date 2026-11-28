@@ -40,6 +40,12 @@ Needs zlib and a C++17 compiler.
 - `src/psf/eng_psf.cc`, `eng_psf2.cc`: `psf_step()` / `psf2_step()`, one video frame of
   emulation (the body of the engines' own play loop), so that the library can render on
   demand. The Audacious plugin files (`plugin.cc`) and the SPX engine are not included.
+- `src/psf/psx_hw.cc`: an interrupt routine of the emulated PS2 sound program that never
+  returns (it ends in the IOP's "null" state; seen with the Final Fantasy X set) marks the
+  emulation as failed instead of hanging; `nzxsf_open` tries the first half second and
+  refuses such a file, `nzxsf_render` ends it.
+- `src/psf/peops2/spu.cc`: silence is handed out too. The PSF2 sound chip left out every
+  video frame of near silence, which put songs out of time (the PSF one does not).
 - `src/2sf/`: the plugin file (`plugin.cc`) is not included; `nzxsf.cc` does its loading.
 - `src/usf/rsp_hle/plugin.c`: `HleShowCFB` returned a value from a void function (an error
   for newer compilers).

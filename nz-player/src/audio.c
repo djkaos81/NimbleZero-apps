@@ -75,6 +75,15 @@ int aout_open(int rate, int channels)
 	if ((!force || !strcmp(force, "pulse")) && !pulse_open()) kind = A_PULSE;
 	else if ((!force || !strcmp(force, "alsa")) && !alsa_open()) kind = A_ALSA;
 	fprintf(stderr, "nz-player: sound output %s, %d Hz, %d channels\n", aout_name(), rate, channels);
+	/* A short silence first: the sound chain of the Cardputer (sound service waking the card,
+	 * the speaker amplifier switching on) loses the first moment of a new stream, which cut
+	 * off the first note.  The clock counts it as sound still in the device, so the picture
+	 * waits for it. */
+	if (kind != A_NONE) {
+		const char *e = getenv("NZP_LEADIN_MS"); int ms = e ? atoi(e) : 250;
+		static const int16_t z[1024 * 2];
+		for (long n = (long)rate * ms / 1000; n > 0; n -= 1024) aout_write(z, n > 1024 ? 1024 : (int)n);
+	}
 	return 0;
 }
 

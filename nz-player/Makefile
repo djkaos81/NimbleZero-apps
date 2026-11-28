@@ -14,7 +14,7 @@
 #                  libsidplayfp and nz-lib-xsf as in the package set, where ROOTFS lacks them
 # The desktop builds link ../nz-lib-xsf/build/libnzxsf.a (make -C ../nz-lib-xsf static).
 NAME    = nz-player
-VERSION = 0.5.1
+VERSION = 0.5.2
 CROSS_COMPILE ?= aarch64-linux-
 ROOTFS  ?= /path/to/rootfs
 FFMPEG_SRC ?= /path/to/ffmpeg-6.1.5

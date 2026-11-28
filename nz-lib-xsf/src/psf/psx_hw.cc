@@ -74,6 +74,7 @@ static int filestat[MAX_FILE_SLOTS];
 static uint8_t *filedata[MAX_FILE_SLOTS];
 static uint32_t filesize[MAX_FILE_SLOTS], filepos[MAX_FILE_SLOTS];
 static void call_irq_routine(uint32_t routine, uint32_t parameter);
+int psx_irq_failed;                          /* nz-lib-xsf: see call_irq_routine */
 static int intr_susp = 0;
 
 static uint64_t sys_time;
@@ -939,6 +940,7 @@ static void call_irq_routine(uint32_t routine, uint32_t parameter)
 	int j, oldICount;
 	union cpuinfo mipsinfo;
 
+	if (psx_irq_failed) return;              /* nz-lib-xsf: the emulation has failed */
 	if (!irq_mutex)
 	{
 		irq_mutex = 1;
@@ -983,8 +985,12 @@ static void call_irq_routine(uint32_t routine, uint32_t parameter)
 
 	softcall_target = 0;
 	oldICount = mips_get_icount();
-	while (!softcall_target)
+	/* nz-lib-xsf: an interrupt routine that does not come back (seen with Final Fantasy X's
+	 * PSF2 set: it ends in the IOP's "null" state) is given up after a million instructions,
+	 * and the emulation is marked as failed, instead of hanging the program */
+	for (long guard = 0; !softcall_target; guard++)
 	{
+		if (guard >= 100000) { psx_irq_failed = 1; break; }
 		mips_execute(10);
 	}
 	mips_set_icount(oldICount);
@@ -1326,6 +1332,9 @@ void psx_bios_hle(uint32_t pc)
 		printf("IOP 'null' state\n");
 		#endif
 //		ao_song_done = 1;
+		/* nz-lib-xsf: reached from inside an interrupt routine, this never ends (the CPU
+		 * spins on this address without using up its cycles): give the emulation up */
+		if (irq_mutex) { psx_irq_failed = 1; softcall_target = 1; mips_shorten_frame(); }
 		return;
 	}
 
