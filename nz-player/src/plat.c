@@ -11,6 +11,7 @@
  * For tests (any build):
  *   NZP_HEADLESS=1     no screen, no keyboard
  *   NZP_KEYS="down,enter,wait:1500,shot:/tmp/a.ppm,esc"
+ *                      (shift presses Shift and holds it, unshift lets it go)
  *                      scripted input: key names, pauses in ms, screenshots; the program
  *                      leaves when the script is finished
  */
@@ -174,7 +175,7 @@ static int key_by_name(const char *t)
 	static const struct { const char *name; int key; } map[] = {
 		{"up", KEY_UP}, {"down", KEY_DOWN}, {"left", KEY_LEFT}, {"right", KEY_RIGHT}, {"enter", KEY_ENTER},
 		{"esc", KEY_ESC}, {"tab", KEY_TAB}, {"space", KEY_SPACE}, {"backspace", KEY_BACKSPACE},
-		{"comma", KEY_COMMA}, {"dot", KEY_DOT},
+		{"comma", KEY_COMMA}, {"dot", KEY_DOT}, {"shift", KEY_LEFTSHIFT},
 	};
 	static const char row1[] = "qwertyuiop", row2[] = "asdfghjkl", row3[] = "zxcvbnm"; const char *p;
 	for (unsigned i = 0; i < sizeof(map) / sizeof(map[0]); i++) if (!strcmp(t, map[i].name)) return map[i].key;
@@ -204,6 +205,7 @@ int plat_poll(struct nzui_event *ev, int timeout_ms)
 		script = comma ? comma + 1 : t + strlen(t);
 		if (!strncmp(t, "wait:", 5)) { wait_until = now + atoi(t + 5) / 1000.0; return 0; }
 		if (!strncmp(t, "shot:", 5)) { screenshot(t + 5); return 0; }
+		if (!strcmp(t, "unshift")) { ev->key = KEY_LEFTSHIFT; ev->value = 0; return 1; }   /* "shift" presses it */
 		if ((ev->key = key_by_name(t))) { ev->value = 1; return 1; }
 		fprintf(stderr, "nz-player: unknown key name '%s' in NZP_KEYS\n", t);
 		return 0;

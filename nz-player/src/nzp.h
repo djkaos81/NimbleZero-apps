@@ -29,7 +29,7 @@ struct config {
 	int hwdec;         /* decode H.264 on the GPU when the system offers it */
 	int move_on_min;   /* a live stream played from the queue gives way to the next entry after this (0: never) */
 	int viz;           /* Now Playing: the view a song starts in, VIZ_COVER (cover art or its titles) .. VIZ_VU */
-	int mini_viz;      /* the small visualizer under the titles in the cover view: VIZ_SPECTRUM .. VIZ_VU, 0 none */
+	int mini_viz;      /* the small visualizer under the titles in the cover view: VIZ_SPECTRUM .. VIZ_PATTERN, 0 none (saved as mini_view) */
 	int gapless;       /* sound files from the queue follow each other without a pause */
 	int screen_off_play;   /* the screen may switch off while sound without a picture plays */
 	char user_agent[160];
@@ -139,8 +139,15 @@ int    pl_cover(uint16_t *out, int size);   /* cover art fitted into size x size
 int    pl_image_file(const char *path, uint16_t *out, int size);   /* a JPEG or PNG fitted the same way; 1 ok */
 int    pl_viz(int16_t *stereo, int n);  /* the n frames heard now; returns the sample rate (0: none yet) */
 void   pl_set_next(const char *url);
+struct synth_voices;
+int    pl_voices(struct synth_voices *v);    /* voices of the music heard now (synth.h); their number, 0 none */
+void   pl_voice_mute(uint64_t mask);         /* bit v: voice v muted */
+int    pl_pattern(int p, int r0, int nr, int c0, int nc, uint8_t *cells);   /* see synth_pattern */
 /* visualizers (viz.c) */
-enum { VIZ_COVER, VIZ_SPECTRUM, VIZ_SCOPE, VIZ_VU, VIZ_COUNT };
+enum { VIZ_COVER, VIZ_SPECTRUM, VIZ_SCOPE, VIZ_VU, VIZ_VOICES, VIZ_PATTERN, VIZ_COUNT };
+int    viz_available(int kind);           /* 0 if the music heard now has nothing to show in it */
+#define VIZ_GROUP 9                       /* voices the digit keys reach: those of group viz_group */
+extern int viz_group;
 extern const char *const viz_names[VIZ_COUNT];
 void   viz_draw(int kind, int x, int y, int w, int h);    /* gapless: a local sound file to read on with at the end (NULL: none) */
 int    pl_track(void);                  /* counts the changes to the next file made that way */

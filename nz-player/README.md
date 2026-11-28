@@ -63,12 +63,33 @@ changed); **V** goes through the views for that song:
 
 - **Cover**: the cover art at the left, the title, artist, album, year, track number and
   format beside it; without cover art, the same titles across the screen. Under the titles,
-  the small visualizer chosen in Options > Audio > Cover view visualizer (Spectrum unless
-  changed; Off, Spectrum, Oscilloscope, VU meters).
+  the small visualizer chosen in Options > Audio > Cover view visualizer (Voices unless
+  changed; Off, Spectrum, Oscilloscope, VU meters, Voices, Pattern). Voices and Pattern
+  show only for music that has them; other sound files get the spectrum there.
 - **Spectrum** (bars from 40 Hz to 16 kHz on a logarithmic scale, levels in dB, with peaks
   that fall back slowly), **Oscilloscope** (the wave, held still at a rising zero crossing),
   **VU meters** (level and peak of each channel, -48 to 0 dB; yellow from -6, red from
   -1 dB), each under two lines of titles.
+- **Voices** (since 0.5.6; tracker, console and C64 music): a meter for each voice of the
+  chip, or each channel of a tracker module, with its name ("Square 1", "Triangle", "FM 3",
+  "DSP 5", "Ch 12"); columns instead of rows when there are too many for the screen.
+- **Pattern** (since 0.5.6; tracker modules): the pattern playing, the row being heard in
+  the middle, nine channels at a time (with the instrument numbers when the module has five
+  channels or fewer); the channel numbers light up while a channel sounds.
+
+V skips Voices and Pattern for music that has none. **Muting voices**: while voices are on
+the screen (the Voices or Pattern view, or the voice meters under the titles), **1 - 9**
+mute and unmute a voice, **Shift+1 - 9** play it alone (the same again: all voices on), and
+**G** moves the digit keys to the next nine voices of a module with more. The change is
+heard after about half a second (the music computed ahead). Where the voices are not on the
+screen, the digits jump to 10 - 90 % as before.
+
+Where the levels come from: libopenmpt for tracker channels; for NSF, NSFE, GBS, AY, HES,
+KSS and SAP a second copy of the emulator that renders each voice apart (libgme's
+multi-channel mode; these chips cost little); for SPC, VGM and GYM the chips' own state
+(`gme_voice_levels`, NimbleZero's patch of libgme, nz-lib-libgme 0.2.4: with an older
+libgme these show their voices without levels); for SID tunes an estimate from each
+voice's gate and ADSR registers (the chip does not tell its envelopes).
 
 Cover art is, in this order: a JPEG or PNG with the file's own name (`Song.mp3` ->
 `Song.jpg` / `Song.png`), the picture inside the file, an image of the folder (`cover`,
@@ -140,9 +161,11 @@ queue, **Z / C** change channel (previous / next entry); on a file they seek.
 | | T | next sound track (shows its language) |
 | | S | next subtitle track, then off |
 | | M | mute |
-| | V | Now Playing: cover art, spectrum, oscilloscope, VU meters |
+| | V | Now Playing: cover art, spectrum, oscilloscope, VU meters, voices, pattern |
 | | J / K | sound 25 ms earlier / later against the picture |
-| | 1 - 9 | jump to 10 % - 90 %; 0: start |
+| | 1 - 9 | jump to 10 % - 90 %; 0: start. With voices on the screen: mute / unmute voice 1 - 9 |
+| | Shift+1 - 9 | with voices on the screen: that voice alone, again: all voices |
+| | G | with voices on the screen: the digits reach the next nine voices |
 | | I | technical overlay (see below) |
 | | Enter | keep the bar at the bottom on screen / hide it |
 | | O | options (playback pauses meanwhile) |
@@ -179,8 +202,8 @@ Subtitle size). Tab goes to the next.
 | Seek step | 5 - 120 s (10 s) | Per key press. |
 | Resume videos | **On** / Off | Continue a video where it was stopped (files longer than a minute). |
 | Resume music | On / **Off** | The same for sound files (since 0.5.5; it used to follow Resume movies). |
-| Now Playing view | **Cover**, Spectrum, Oscilloscope, VU meters | The view a song starts in; V changes it for that song. |
-| Cover view visualizer | Off, **Spectrum**, Oscilloscope, VU meters | The small visualizer under the titles in the cover view. |
+| Now Playing view | **Cover**, Spectrum, Oscilloscope, VU meters, Voices, Pattern | The view a song starts in; V changes it for that song. |
+| Cover view visualizer | Off, Spectrum, Oscilloscope, VU meters, **Voices**, Pattern | The small visualizer under the titles in the cover view (since 0.5.6 Voices; saved as a new setting, so it is Voices again after updating from an earlier test build). |
 | Sound timing | -1000 ... +1000 ms | Moves the sound against the picture, if lips and voice do not match. |
 | Volume | 0 - 100 % | Of this player only. The system volume is in the launcher's Options. |
 | Technical overlay | On / Off | Same as key I. |
@@ -441,8 +464,11 @@ Test hooks, any build: `NZP_HEADLESS=1` (no screen or keyboard),
 screenshots), `NZP_AUDIO=pulse|alsa|none`, `NZP_CONFIG_DIR`, `NZP_DEBUG=1`,
 `NZP_STREAMS_DIR` (folder of tab Stream), `NZP_AUDIO_DUMP=file` (every sample written to
 the sound output, with silence wherever the output would have run dry: the gapless test
-checks its length). `tests/run-tests.sh` has 19 checks since 0.5.5 (`tests/media/`: a
-small MOD, a two-song SID and a GSF made for the tests).
+checks its length). Script key names include `shift` (pressed and held) and `unshift`.
+`tests/run-tests.sh` has 21 checks since 0.5.6 (`tests/media/`: a small MOD, a two-song SID,
+a GSF and two VGM files, Genesis FM and YM2413, all made for the tests). `make sim
+SIM_GME=dir` builds the desktop version with NimbleZero's libgme (`dir/include/gme/gme.h`,
+`dir/lib/libgme.a`) instead of the system's, for the voice levels of SPC, VGM and GYM.
 
 ## Not in this version
 

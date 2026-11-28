@@ -100,6 +100,19 @@ K="enter,wait:10000,shot:$W/m1.ppm,down,enter,wait:5000,n,wait:3000,shot:$W/m2.p
 HOME="$W/mus" NZP_CONFIG_DIR="$W/cfgm" NZP_AUDIO_DUMP="$W/m.pcm" NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
 ok "tracker module to its end, SID tune: next song of the file" "[ $rc -eq 0 ] && grep -q 'ProTracker.*, file, 8 s' '$W/log' && [ \$(grep -c 'C64 SID: picture none' '$W/log') -eq 2 ] && [ \$(colours $W/m1.ppm) -lt 40 ] && [ \$(stat -c %s '$W/m.pcm') -gt 1500000 ]"
 
+# voices: a Genesis VGM made for the tests (FM 1 from 0 to 3 s, FM 3 from 1 to 2 s); the
+# voice meters are under the titles, so key 1 mutes FM 1: much less sound than without it
+mkdir -p "$W/vgm" "$W/cfgv"; cp "$(dirname "$0")/media/fm.vgm" "$W/vgm/"
+energy() { od -An -v -td2 -w2 "$1" | awk '{ s += $1 * $1 } END { printf "%d", s / 1e9 }'; }
+HOME="$W/vgm" NZP_CONFIG_DIR="$W/cfgv" NZP_AUDIO_DUMP="$W/v0.pcm" NZP_KEYS="enter,wait:4500,esc,wait:100" timeout 60 "$@" 2>"$W/log"; rc0=$?
+HOME="$W/vgm" NZP_CONFIG_DIR="$W/cfgv" NZP_AUDIO_DUMP="$W/v1.pcm" NZP_KEYS="enter,wait:400,1,wait:4500,esc,wait:100" timeout 60 "$@" 2>"$W/log"; rc=$?
+ok "voices: key 1 mutes FM 1 of a Genesis VGM" "[ $rc0 -eq 0 ] && [ $rc -eq 0 ] && [ \$(energy $W/v0.pcm) -gt 0 ] && [ \$(energy $W/v1.pcm) -lt \$((\$(energy $W/v0.pcm) * 2 / 3)) ]"
+# the pattern view of a tracker module (V five times: spectrum, scope, VU, voices, pattern);
+# the row playing is marked with a band of its own colour
+band() { ffmpeg -loglevel error -i "$1" -f rawvideo -pix_fmt rgb24 - 2>/dev/null | od -An -v -tx1 -w3 | grep -c ' 28 28 48$'; }
+HOME="$W/mus" NZP_CONFIG_DIR="$W/cfgm" NZP_KEYS="enter,wait:1000,v,v,v,v,v,wait:1500,shot:$W/pv.ppm,backspace,wait:200,esc,wait:100" timeout 60 "$@" 2>"$W/log"; rc=$?
+ok "pattern view of a tracker module" "[ $rc -eq 0 ] && [ \$(band $W/pv.ppm) -gt 2000 ]"
+
 # nz-lib-xsf: a GSF made for the tests (a Game Boy Advance program that plays a tone for 4 s,
 # then a 1 s fade): exactly 5 s of sound, titles from its tags
 mkdir -p "$W/xsf" "$W/cfgx"; cp "$(dirname "$0")/media/tone.gsf" "$W/xsf/"

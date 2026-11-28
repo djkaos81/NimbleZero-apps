@@ -23,6 +23,7 @@ struct sid {
 	sidplayfp *eng;
 	ReSIDBuilder *rs;
 	int song, rate;
+	unsigned mute;                           /* voices muted, bit 3 * chip + voice */
 	double len;
 	char t[3][128];
 };
@@ -93,7 +94,15 @@ extern "C" void sid_info(struct sid *s, const char **title, const char **author,
 {
 	*title = s->t[0]; *author = s->t[1]; *released = s->t[2]; *len = s->len;
 }
-extern "C" int sid_restart(struct sid *s) { s->eng->stop(); return engine_start(s) ? 0 : -1; }
+static void apply_mute(struct sid *s)
+{
+	for (int v = 0; v < 3 * sid_chips(s); v++) s->eng->mute((unsigned)v / 3, (unsigned)v % 3, (s->mute >> v) & 1);
+}
+extern "C" int sid_restart(struct sid *s) { s->eng->stop(); if (!engine_start(s)) return -1; apply_mute(s); return 0; }
+extern "C" int sid_chips(struct sid *s) { int n = (int)s->tune->getInfo()->sidChips(); return n < 1 ? 1 : n > 3 ? 3 : n; }
+/* the registers of SID chip c as last written (0 ok) */
+extern "C" int sid_regs(struct sid *s, int c, uint8_t regs[32]) { return s->eng->getSidStatus((unsigned)c, regs) ? 0 : -1; }
+extern "C" void sid_mute(struct sid *s, unsigned mask) { s->mute = mask; apply_mute(s); }
 /* stereo frames; the C64 has one voice channel, so both sides get it (two- and three-SID tunes: their stereo) */
 extern "C" int sid_render(struct sid *s, int16_t *buf, int frames)
 {

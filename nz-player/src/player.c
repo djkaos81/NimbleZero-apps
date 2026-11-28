@@ -944,7 +944,9 @@ static void *read_thread(void *arg)
 		for (;;) {
 			long long bytes = P.aq.bytes + P.vq.bytes;
 			if (P.abort || P.seek_req) break;
-			cap = P.net ? cfg.buffer_ms / 1000.0 + 4.0 : 2.0;
+			/* computed music is rendered as it is read, much faster than it plays: kept short, so
+			 * that muting a voice is heard soon */
+			cap = P.net ? cfg.buffer_ms / 1000.0 + 4.0 : synth_of_input(P.pend_ic ? P.pend_ic : P.ic) ? 0.4 : 2.0;
 			if (!P.eof && bytes < MAX_BYTES && !((P.a_idx < 0 || P.aq.dur > cap) && (P.v_idx < 0 || P.vq.dur > cap))) break;
 			check_buffering();
 			wait_ms(P.eof ? 100 : 20);
@@ -1400,4 +1402,31 @@ int pl_refresh(uint16_t *fb, int *wait_ms_out)
 	if (wait > 250) wait = 250;
 	*wait_ms_out = wait;
 	return changed;
+}
+
+/* ---- voices of computed music (synth.c): looked up under the lock, so that the input
+ * cannot be closed meanwhile (gapless change-over, pl_close) ---- */
+int pl_voices(struct synth_voices *v)
+{
+	struct synth *s;
+	pthread_mutex_lock(&mx);
+	if ((s = synth_of_input(P.ic))) synth_voices(s, (long long)(position_locked() * synth_rate(s)), v);
+	else { memset(v, 0, sizeof(*v)); v->pattern = -1; }
+	pthread_mutex_unlock(&mx);
+	return v->n;
+}
+void pl_voice_mute(uint64_t mask)
+{
+	struct synth *s;
+	pthread_mutex_lock(&mx);
+	if ((s = synth_of_input(P.ic))) synth_set_mute(s, mask);
+	pthread_mutex_unlock(&mx);
+}
+int pl_pattern(int p, int r0, int nr, int c0, int nc, uint8_t *cells)
+{
+	struct synth *s; int r = 0;
+	pthread_mutex_lock(&mx);
+	if ((s = synth_of_input(P.ic))) r = synth_pattern(s, p, r0, nr, c0, nc, cells);
+	pthread_mutex_unlock(&mx);
+	return r;
 }

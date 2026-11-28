@@ -118,7 +118,7 @@ static const char *opt_help(int o)
 	case O_GAPLESS: return "Sound files in the queue follow each other without a pause";
 	case O_RESUMEM: return "Continue a sound file where it was stopped";
 	case O_NPVIEW: return "What Now Playing shows when a song starts; key V changes it";
-	case O_MINIVIZ: return "A small visualizer under the titles in the cover view";
+	case O_MINIVIZ: return "Under the titles in the cover view; Voices: music of game consoles, trackers, SID";
 	}
 	return "";
 }
@@ -364,6 +364,23 @@ static void np_titles(int x, int y, int cols, const char *title, const struct pl
 
 /* view: VIZ_COVER (the cover art and the titles beside it, or the titles alone if there is no
  * art; the small visualizer of Options under them), or a visualizer under two lines of titles */
+/* what the screen shows for view: the voice and pattern views only for music that has them
+ * (else the cover); for VIZ_COVER, the small visualizer of Options in it */
+static int np_view(int view) { return (view == VIZ_VOICES || view == VIZ_PATTERN) && !viz_available(view) ? VIZ_COVER : view; }
+static int np_mini(void)
+{
+	int k = cfg.mini_viz;
+	return (k == VIZ_VOICES || k == VIZ_PATTERN) && !viz_available(k) ? VIZ_SPECTRUM : k;
+}
+/* the voices the digit keys reach are on the screen: the voice or pattern view, or the small
+ * voice meters of the cover view */
+static int np_voice_keys(int view)
+{
+	int v = np_view(view);
+	if (v == VIZ_COVER) v = cfg.mini_viz ? np_mini() : VIZ_COVER;
+	return v == VIZ_VOICES || v == VIZ_PATTERN;
+}
+
 static void draw_now_playing(const char *name, const struct pl_meta *m, const struct pl_info *in, const uint16_t *cover, int have_cover, int view)
 {
 	const char *title = m->title[0] ? m->title : name; char fmt[64], tr[64] = "", aa[520];
@@ -376,15 +393,16 @@ static void draw_now_playing(const char *name, const struct pl_meta *m, const st
 		if (a > 0 && sl && atoi(sl + 1) > 0) snprintf(tr, sizeof(tr), "Track %d of %d", a, atoi(sl + 1));
 		else if (a > 0) snprintf(tr, sizeof(tr), "Track %d", a);
 	}
+	view = np_view(view);
 	if (view == VIZ_COVER && have_cover) {   /* the cover at the left, the titles beside it */
 		int x = 6 + COVER + 8, y, top = NZK_TITLE_H + 4, bottom = top + COVER;
 		for (int j = 0; j < COVER; j++) memcpy(&nzui_fb[(top + j) * SCR_W + 6], cover + j * COVER, COVER * 2);
 		np_titles(x, NZK_TITLE_H + 6, (nzui_w - x - 4) / nzui_cw, title, m, tr, fmt, &y);
-		if (cfg.mini_viz && bottom - y >= 16) viz_draw(cfg.mini_viz, x, y, nzui_w - x - 4, bottom - y);
+		if (cfg.mini_viz && bottom - y >= 16) viz_draw(np_mini(), x, y, nzui_w - x - 4, bottom - y);
 	} else if (view == VIZ_COVER) {          /* no art: the titles across the screen */
 		int y;
 		np_titles(8, NZK_TITLE_H + 8, NZK_COLS - 2, title, m, tr, fmt, &y);
-		if (cfg.mini_viz && y_end - 4 - y >= 16) viz_draw(cfg.mini_viz, 8, y + 2, nzui_w - 16, y_end - 6 - y);
+		if (cfg.mini_viz && y_end - 4 - y >= 16) viz_draw(np_mini(), 8, y + 2, nzui_w - 16, y_end - 6 - y);
 	} else {                                 /* the titles above, the visualizer below */
 		int y = NZK_TITLE_H + 4, vy;
 		nzk_text_scroll(4, y, NZK_HI, NZK_COLS - 1, title, 1); y += lh;
@@ -457,7 +475,7 @@ static int sess_open_item(int cont)
 	snprintf(S.ua, sizeof(S.ua), "%s", it->ua ? it->ua : ""); snprintf(S.ref, sizeof(S.ref), "%s", it->ref ? it->ref : "");
 	S.synth = synth_kind(S.url) != 0; S.song_url[0] = 0; S.song = 0;
 	S.live_since = now_s(); S.opened_at = S.retry_at = 0; S.reconnects = S.played = S.fails = S.resumed = 0;
-	S.have_cover = -1; S.meta_at = 0; S.view = cfg.viz; S.next_set = 0; S.start = 0;
+	S.have_cover = -1; S.meta_at = 0; S.view = cfg.viz; S.next_set = 0; S.start = 0; viz_group = 0;
 	if (l->n > 1) snprintf(np_pos, sizeof(np_pos), "%d/%d", p + 1, l->n); else np_pos[0] = 0;
 	lp = sess_local();
 	if (!cont && lp && resume_wanted(lp)) S.start = resume_get(lp);
@@ -473,7 +491,7 @@ static void sess_open_song(int k)                /* another song of a file with 
 	const char *h = strstr(S.url, "#nzsong=");
 	snprintf(S.song_url, sizeof(S.song_url), "%.*s#nzsong=%d", h ? (int)(h - S.url) : (int)strlen(S.url), S.url, k);
 	S.song = k; pl_close(); pl_open(S.song_url, NULL, NULL, 0);
-	S.opened_at = 0; S.next_set = 0; S.have_cover = -1; S.view = cfg.viz;
+	S.opened_at = 0; S.next_set = 0; S.have_cover = -1; S.view = cfg.viz; viz_group = 0;
 }
 
 /* starts playing l from pos (the queue is played in place, other lists are copied) */
@@ -559,7 +577,7 @@ static int np_loop(void)
 	static uint16_t vframe[SCR_W * SCR_H];
 	struct nzui_event ev; struct pl_info in; enum pl_state st;
 	double osd_until = now_s() + 4, toast_until = 0, last_draw = 0;
-	char toast[80] = ""; int result = NP_BACK, muted_vol = -1, osd_pinned = 0, wait = 20, hw_fails_seen = 0; static int lowmem_told;
+	char toast[80] = ""; int result = NP_BACK, shift = 0, muted_vol = -1, osd_pinned = 0, wait = 20, hw_fails_seen = 0; static int lowmem_told;
 #define TOAST(...) do { snprintf(toast, sizeof(toast), __VA_ARGS__); toast_until = now_s() + 1.8; } while (0)
 	memset(vframe, 0, sizeof(vframe));
 	plat_allow_idle(0);
@@ -620,6 +638,7 @@ static int np_loop(void)
 		plat_allow_idle(st == PL_PAUSED || (cfg.screen_off_play && st == PL_PLAYING && in.has_audio && !in.has_video));
 		r = plat_poll(&ev, wait < 1 ? 1 : wait > 100 ? 100 : wait);
 		if (r < 0) { result = NP_QUIT; break; }
+		if (r == 1 && (ev.key == KEY_LEFTSHIFT || ev.key == KEY_RIGHTSHIFT)) { shift = ev.value != 0; continue; }
 		if (r != 1 || !ev.value) continue;
 		osd_until = now_s() + 3; last_draw = 0;
 		int sound_only = !in.has_video && st != PL_OPENING && st != PL_ERROR && !(S.flags & PF_SINGLE);
@@ -644,8 +663,10 @@ static int np_loop(void)
 			muted_vol = -1; TOAST("Volume %d%%", cfg.volume);
 			break;
 		case KEY_V:                          /* Now Playing: cover (or titles), spectrum, oscilloscope, VU meters */
-			if (ev.value == 1 && !in.has_video && in.has_audio) {
-				S.view = (S.view + 1) % VIZ_COUNT;
+			if (ev.value == 1 && !in.has_video && in.has_audio) {   /* the voice and pattern views where the music has them */
+				int v = np_view(S.view);
+				do v = (v + 1) % VIZ_COUNT; while (np_view(v) != v);
+				S.view = v;
 				TOAST("%s", S.view == VIZ_COVER && S.have_cover <= 0 ? "Titles" : viz_names[S.view]);
 			}
 			break;
@@ -685,8 +706,33 @@ static int np_loop(void)
 			}
 			break;
 		case KEY_0: if (ev.value == 1 && (S.resumed || in.seekable)) { pl_seek_abs(0); S.resumed = 0; } break;
+		case KEY_G:                          /* more than nine voices: the next nine for the digit keys */
+			if (ev.value == 1 && np_voice_keys(S.view)) {
+				struct synth_voices vv; int groups;
+				pl_voices(&vv); groups = (vv.n + VIZ_GROUP - 1) / VIZ_GROUP;
+				if (groups > 1) {
+					viz_group = (viz_group + 1) % groups;
+					TOAST("Keys 1-9: voices %d-%d", viz_group * VIZ_GROUP + 1, vv.n < (viz_group + 1) * VIZ_GROUP ? vv.n : (viz_group + 1) * VIZ_GROUP);
+				}
+			}
+			break;
 		default:
-			if (ev.value == 1 && ev.key >= KEY_1 && ev.key <= KEY_9 && dur > 0) pl_seek_abs(dur * (ev.key - KEY_1 + 1) / 10.0);
+			if (ev.value != 1 || ev.key < KEY_1 || ev.key > KEY_9) break;
+			if (np_voice_keys(S.view)) {     /* voices on the screen: a digit mutes one, Shift+digit plays it alone */
+				struct synth_voices vv; int k = viz_group * VIZ_GROUP + ev.key - KEY_1;
+				pl_voices(&vv);
+				if (k < vv.n) {
+					uint64_t all = vv.n >= 64 ? ~0ULL : (1ULL << vv.n) - 1, b = 1ULL << k, mm;
+					if (shift) {
+						mm = vv.mute == (all & ~b) ? 0 : all & ~b;
+						if (mm) TOAST("Solo: %s", vv.name[k]); else TOAST("All voices on");
+					} else {
+						mm = vv.mute ^ b;
+						TOAST("%s: %s", vv.name[k], mm & b ? "muted" : "on");
+					}
+					pl_voice_mute(mm);
+				}
+			} else if (dur > 0) pl_seek_abs(dur * (ev.key - KEY_1 + 1) / 10.0);
 			break;
 		}
 	}

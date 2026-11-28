@@ -104,12 +104,117 @@ static void vu(const int16_t *s, int rate, int x, int y, int w, int h)
 	}
 }
 
-const char *const viz_names[VIZ_COUNT] = { "Cover", "Spectrum", "Oscilloscope", "VU meters" };   /* "Cover" also: the titles alone */
+/* ---- voices: a meter for each voice of computed music, from what the chip or tracker
+ * says (synth.c); muted voices dimmed.  Rows when they fit, else columns ---- */
+int viz_group;                                   /* the digit keys reach voices 9 * viz_group + 0..8 */
+static struct synth_voices V;
+
+static float meter(int lv) { return lv <= 0 ? 0 : clampf((20.0f * log10f(lv / 32767.0f) + 40.0f) / 40.0f, 0, 1); }
+
+static void voices(int x, int y, int w, int h)
+{
+	static float d[SYNTH_VOICES]; static int last_n;
+	int n = V.n, g0 = viz_group * VIZ_GROUP;
+	if (n != last_n) { memset(d, 0, sizeof(d)); last_n = n; }
+	for (int v = 0; v < n; v++) { float m = meter(V.lv[v]); d[v] = m > d[v] - 0.05f ? m : d[v] - 0.05f; }
+	if (n * (nzui_ch + 3) <= h) {                /* rows: number, name, meter */
+		int rh = h / n > 2 * nzui_ch ? 2 * nzui_ch : h / n, bx = x + 11 * nzui_cw, bw = w - 11 * nzui_cw - 2;
+		for (int v = 0; v < n; v++) {
+			int ry = y + v * rh + (rh - nzui_ch) / 2, muted = (V.mute >> v) & 1, k = v - g0;
+			char num[4]; snprintf(num, sizeof(num), "%d", k + 1);
+			if (k >= 0 && k < VIZ_GROUP) nzk_text(x, ry, NZK_MUTED, 1, num);
+			nzk_text(x + 2 * nzui_cw, ry, muted ? NZK_MUTED : NZK_TEXT, 8, V.name[v]);
+			if (muted) { nzk_text(bx, ry, NZK_MUTED, 5, "muted"); continue; }
+			if (!V.levels) continue;
+			nzui_rect(bx, ry, bw, nzui_ch, NZUI_RGB(30, 30, 30));
+			for (int i = 0; i < (int)(d[v] * bw); i += 3) nzui_rect(bx + i, ry, 2, nzui_ch, i * 40 / bw >= 34 ? NZK_HI : NZK_GREEN);
+		}
+		return;
+	}
+	{                                            /* columns, the reachable ones numbered under them */
+		int cw = w / n, lab = cw >= nzui_cw, bh = h - (lab ? nzui_ch + 2 : 0), x0;
+		if (cw < 2) { n = w / 2; cw = 2; }
+		if (cw > 24) cw = 24;
+		x0 = x + (w - n * cw) / 2;
+		for (int v = 0; v < n; v++) {
+			int cx = x0 + v * cw, bwid = cw > 3 ? cw - 2 : cw - 1, muted = (V.mute >> v) & 1, k = v - g0, hh = (int)(d[v] * bh);
+			nzui_rect(cx, y, bwid, bh, NZUI_RGB(24, 24, 24));
+			if (!muted && V.levels && hh > 0) nzui_rect(cx, y + bh - hh, bwid, hh, NZK_GREEN);
+			if (muted) nzui_rect(cx, y + bh - 2, bwid, 2, NZK_MUTED);
+			if (lab && k >= 0 && k < VIZ_GROUP) { char num[4]; snprintf(num, sizeof(num), "%d", k + 1); nzk_text(cx + (bwid - nzui_cw) / 2, y + bh + 2, muted ? NZK_MUTED : NZK_TEXT, 1, num); }
+		}
+	}
+}
+
+/* ---- tracker pattern: the rows around the one playing, nine channels at a time (the
+ * group the digit keys reach); with five channels or fewer, the instruments too ---- */
+static void note_name(int n, char *o)
+{
+	static const char *const k[12] = { "C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-" };
+	if (n >= 1 && n <= 120) snprintf(o, 4, "%s%d", k[(n - 1) % 12], (n - 1) / 12);
+	else snprintf(o, 4, "%s", n == 255 ? "===" : n == 254 ? "^^^" : n == 253 ? "~~~" : "...");
+}
+
+static void pattern(int x, int y, int w, int h)
+{
+	static uint8_t cells[64 * VIZ_GROUP * 2];
+	int c0 = viz_group * VIZ_GROUP, nc = V.n - c0 > VIZ_GROUP ? VIZ_GROUP : V.n - c0, ins = V.n <= 5;
+	int cellw = (ins ? 7 : 4) * nzui_cw, lines = h / nzui_ch - 1, mid, r0, ly;
+	if (nc <= 0 || V.pattern < 0) { nzk_text(x, y, NZK_MUTED, 20, "No pattern yet"); return; }
+	if (lines > 64) lines = 64;
+	if (lines < 3) lines = 3;
+	mid = lines / 2; r0 = V.row - mid;
+	pl_pattern(V.pattern, r0, lines, c0, nc, cells);
+	{                                            /* channel numbers; the digit for each */
+		char t[24];
+		snprintf(t, sizeof(t), "%02X", V.pattern & 0xFF);
+		nzk_text(x, y, NZK_MUTED, 2, t);
+		for (int c = 0; c < nc; c++) {
+			int muted = (V.mute >> (c0 + c)) & 1, on = !muted && V.levels && meter(V.lv[c0 + c]) > 0.3f;
+			snprintf(t, sizeof(t), "%d", c + 1);
+			nzk_text(x + 3 * nzui_cw + c * cellw + nzui_cw, y, muted ? NZK_MUTED : on ? NZK_HI : NZK_TEXT, 1, t);
+		}
+	}
+	ly = y + nzui_ch + 1;
+	nzui_rect(x, ly + mid * nzui_ch - 1, w, nzui_ch + 1, NZUI_RGB(40, 40, 72));   /* the row playing */
+	for (int r = 0; r < lines; r++) {
+		int row = r0 + r, yy = ly + r * nzui_ch; char t[8];
+		if (row < 0 || row >= V.rows) continue;
+		snprintf(t, sizeof(t), "%02X", row & 0xFF);
+		nzk_text(x, yy, row % 4 ? NZK_MUTED : NZK_TEXT, 2, t);
+		for (int c = 0; c < nc; c++) {
+			uint8_t *e = cells + (r * nc + c) * 2; int muted = (V.mute >> (c0 + c)) & 1, cx = x + 3 * nzui_cw + c * cellw;
+			note_name(e[0], t);
+			nzk_text(cx, yy, muted || !e[0] ? NZK_MUTED : r == mid ? NZK_HI : NZK_TEXT, 3, t);
+			if (ins) {
+				if (e[1]) snprintf(t, sizeof(t), "%02X", e[1]); else snprintf(t, sizeof(t), "..");
+				nzk_text(cx + 4 * nzui_cw, yy, muted || !e[1] ? NZK_MUTED : NZK_LINK, 2, t);
+			}
+		}
+	}
+}
+
+int viz_available(int kind)
+{
+	if (kind != VIZ_VOICES && kind != VIZ_PATTERN) return 1;
+	pl_voices(&V);
+	return kind == VIZ_VOICES ? V.n > 0 : V.patterns;
+}
+
+const char *const viz_names[VIZ_COUNT] = { "Cover", "Spectrum", "Oscilloscope", "VU meters", "Voices", "Pattern" };   /* "Cover" also: the titles alone */
 
 void viz_draw(int kind, int x, int y, int w, int h)
 {
 	static int16_t s[4096 * 2];
-	int rate = pl_viz(s, 4096);
+	int rate;
+	if (kind == VIZ_VOICES || kind == VIZ_PATTERN) {
+		pl_voices(&V);
+		if (V.n > 0 && viz_group * VIZ_GROUP >= V.n) viz_group = 0;
+		if (kind == VIZ_VOICES && V.n > 0) { voices(x, y, w, h); return; }
+		if (kind == VIZ_PATTERN && V.patterns) { pattern(x, y, w, h); return; }
+		kind = VIZ_SPECTRUM;                     /* nothing of that kind here */
+	}
+	rate = pl_viz(s, 4096);
 	if (!rate) rate = 44100;
 	if (kind == VIZ_SPECTRUM) spectrum(s + (4096 - FFT_N) * 2, rate, x, y, w, h);
 	else if (kind == VIZ_SCOPE) scope(s + (4096 - 1024) * 2, 1024, x, y, w, h);
