@@ -7,7 +7,7 @@
 #include "synth.h"
 #include "nzui_kit.h"   /* nzui.h and the shared look of NimbleZero apps (SDK) */
 
-#define NZP_VERSION "0.5.4"
+#define NZP_VERSION "0.5.5"
 #define SCR_W 320
 #define SCR_H 170
 
@@ -19,7 +19,8 @@ struct config {
 	int aspect;        /* 0 fit, 1 fill (crop), 2 stretch */
 	int speed;         /* 0 auto, 1 full quality, 2 fast, 3 fastest */
 	int seek_s;        /* seconds per left/right press */
-	int resume;        /* continue movies where they were stopped */
+	int resume;        /* continue videos where they were stopped */
+	int resume_music;  /* continue sound files where they were stopped */
 	int av_delay_ms;   /* > 0: sound later against the picture, < 0: earlier */
 	int volume;        /* 0..100, applied to this player's sound only */
 	int show_info;     /* technical overlay */
@@ -27,7 +28,8 @@ struct config {
 	int sub_size;      /* 0 small, 1 normal, 2 large */
 	int hwdec;         /* decode H.264 on the GPU when the system offers it */
 	int move_on_min;   /* a live stream played from the queue gives way to the next entry after this (0: never) */
-	int viz;           /* Now Playing: VIZ_COVER (cover art, or the spectrum without one) .. VIZ_VU */
+	int viz;           /* Now Playing: the view a song starts in, VIZ_COVER (cover art or its titles) .. VIZ_VU */
+	int mini_viz;      /* the small visualizer under the titles in the cover view: VIZ_SPECTRUM .. VIZ_VU, 0 none */
 	int gapless;       /* sound files from the queue follow each other without a pause */
 	int screen_off_play;   /* the screen may switch off while sound without a picture plays */
 	char user_agent[160];

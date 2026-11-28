@@ -104,7 +104,7 @@ static void vu(const int16_t *s, int rate, int x, int y, int w, int h)
 	}
 }
 
-const char *const viz_names[VIZ_COUNT] = { "Cover", "Spectrum", "Oscilloscope", "VU meters" };
+const char *const viz_names[VIZ_COUNT] = { "Cover", "Spectrum", "Oscilloscope", "VU meters" };   /* "Cover" also: the titles alone */
 
 void viz_draw(int kind, int x, int y, int w, int h)
 {

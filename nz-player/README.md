@@ -58,17 +58,32 @@ Every new sound stream begins with a quarter second of silence (since 0.5.2): th
 chain of the Cardputer lost the first moment of a stream, which cut off the first note.
 
 **Now Playing.** Sound without a picture (music files, internet radio) shows the Now Playing
-screen: the title, artist, album, year, track number and format of the file, with its cover
-art or a visualizer. Cover art is, in this order: a JPEG or PNG with the file's own name
-(`Song.mp3` -> `Song.jpg` / `Song.png`), the picture inside the file, an image of the folder
-(`cover`, `folder`, `front`, `album` .jpg/.jpeg/.png, any case; since 0.5.4). **V** goes through them: cover art (left
-out when the file has none), **spectrum** (bars from 40 Hz to 16 kHz on a logarithmic scale,
-levels in dB, with peaks that fall back slowly), **oscilloscope** (the wave, held still at a
-rising zero crossing) and **VU meters** (level and peak of each channel, -48 to 0 dB; yellow
-from -6, red from -1 dB). The choice is kept. The visualizers follow the sound being heard
-(what was written to the sound output minus what it still holds), at about 30 pictures a
-second, and nothing is drawn while the screen is off. The title bar shows the position in
-the queue or folder ("3/12").
+screen. A song starts in the view set in Options > Audio > Now Playing view (Cover unless
+changed); **V** goes through the views for that song:
+
+- **Cover**: the cover art at the left, the title, artist, album, year, track number and
+  format beside it; without cover art, the same titles across the screen. Under the titles,
+  the small visualizer chosen in Options > Audio > Cover view visualizer (Spectrum unless
+  changed; Off, Spectrum, Oscilloscope, VU meters).
+- **Spectrum** (bars from 40 Hz to 16 kHz on a logarithmic scale, levels in dB, with peaks
+  that fall back slowly), **Oscilloscope** (the wave, held still at a rising zero crossing),
+  **VU meters** (level and peak of each channel, -48 to 0 dB; yellow from -6, red from
+  -1 dB), each under two lines of titles.
+
+Cover art is, in this order: a JPEG or PNG with the file's own name (`Song.mp3` ->
+`Song.jpg` / `Song.png`), the picture inside the file, an image of the folder (`cover`,
+`folder`, `front`, `album` .jpg/.jpeg/.png, any case). The visualizers follow the sound
+being heard (what was written to the sound output minus what it still holds), at about 30
+pictures a second, and nothing is drawn while the screen is off. The title bar shows the
+position in the queue or folder ("3/12").
+
+**Music goes on in the lists** (since 0.5.5). Esc in Now Playing goes back to the lists and
+**Tab** to the Playlist tab while the music plays on; the queue (or the folder) moves on
+there too, and Options can be opened without stopping it. The title bar of the lists says
+"Playing 01:23" (or "Paused"); **N** goes back to Now Playing, and so does Enter on the entry
+playing in the Playlist. **Backspace** in Now Playing stops the music. Videos stop when their
+screen is left; a video that comes next in the queue while the lists are shown waits, paused,
+until N shows it.
 
 **Tracker, console and C64 music** (since 0.5.0). Browse shows these files beside the
 others, and they play, queue, seek and visualize like any sound file:
@@ -117,7 +132,9 @@ queue, **Z / C** change channel (previous / next entry); on a file they seek.
 | Playing | Z / C (or Left / Right) | seek back / forward (files; step in Options); live stream from a list: previous / next channel |
 | | F / X (or Up / Down) | volume |
 | | Space | pause |
-| | Esc (or the same key without Fn, Backspace, Q) | back to the list |
+| | Esc, Q | back to the list (music goes on; a video stops) |
+| | Backspace | stop, back to the list |
+| | Tab | music: to the Playlist tab (it goes on) |
 | | A | picture shape: fit, fill, stretch |
 | | N / P | next / previous channel or file |
 | | T | next sound track (shows its language) |
@@ -142,10 +159,11 @@ symbols in the footers; UTF-8 text in the system font.
 
 ### Options
 
-Options has three tabs: **General** (Resume movies, Seek step, Stream buffer, Reconnect live
-streams, Queued streams move on, Screen off while playing, Gapless playback, Technical overlay), **Audio**
-(Volume, Sound timing) and **Video** (GPU decoding, Decoding, Scaling filter, Picture shape,
-Subtitles at start, Subtitle size). Tab goes to the next.
+Options has three tabs: **General** (Seek step, Stream buffer, Reconnect live streams, Queued
+streams move on, Screen off while playing, Gapless playback, Technical overlay), **Audio**
+(Volume, Sound timing, Resume music, Now Playing view, Cover view visualizer) and **Video**
+(Resume videos, GPU decoding, Decoding, Scaling filter, Picture shape, Subtitles at start,
+Subtitle size). Tab goes to the next.
 
 | Option | Values | Meaning |
 |---|---|---|
@@ -159,7 +177,10 @@ Subtitles at start, Subtitle size). Tab goes to the next.
 | Picture shape | **Fit**, Fill, Stretch | Fit shows the whole picture with black bars; Fill crops the edges; Stretch distorts. Non-square pixels (DVB, DVD) are taken into account. |
 | Decoding | **Automatic**, Full quality, Fast, Fastest | Short cuts for when the processor cannot keep up. Automatic leaves out the deblocking filter for video higher than 360 lines (not visible at this screen size), goes from Lanczos to bilinear scaling, then leaves out frames no other frame depends on; short cuts are taken back when the processor keeps up again. If the picture still falls more than 1.5 s behind, nothing is decoded until the next key frame ahead of the sound, and playback continues from there in step. |
 | Seek step | 5 - 120 s (10 s) | Per key press. |
-| Resume movies | On / Off | Continue a file where it was stopped. |
+| Resume videos | **On** / Off | Continue a video where it was stopped (files longer than a minute). |
+| Resume music | On / **Off** | The same for sound files (since 0.5.5; it used to follow Resume movies). |
+| Now Playing view | **Cover**, Spectrum, Oscilloscope, VU meters | The view a song starts in; V changes it for that song. |
+| Cover view visualizer | Off, **Spectrum**, Oscilloscope, VU meters | The small visualizer under the titles in the cover view. |
 | Sound timing | -1000 ... +1000 ms | Moves the sound against the picture, if lips and voice do not match. |
 | Volume | 0 - 100 % | Of this player only. The system volume is in the launcher's Options. |
 | Technical overlay | On / Off | Same as key I. |
@@ -420,7 +441,7 @@ Test hooks, any build: `NZP_HEADLESS=1` (no screen or keyboard),
 screenshots), `NZP_AUDIO=pulse|alsa|none`, `NZP_CONFIG_DIR`, `NZP_DEBUG=1`,
 `NZP_STREAMS_DIR` (folder of tab Stream), `NZP_AUDIO_DUMP=file` (every sample written to
 the sound output, with silence wherever the output would have run dry: the gapless test
-checks its length). `tests/run-tests.sh` has 18 checks since 0.5.4 (`tests/media/`: a
+checks its length). `tests/run-tests.sh` has 19 checks since 0.5.5 (`tests/media/`: a
 small MOD, a two-song SID and a GSF made for the tests).
 
 ## Not in this version

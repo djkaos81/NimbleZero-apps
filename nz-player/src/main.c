@@ -60,16 +60,17 @@ static int step_in(const int *t, int n, int cur, int d)
 static const int moveon_steps[] = { 0, 15, 30, 60, 120 };
 
 enum { O_BUFFER, O_RECONNECT, O_HWDEC, O_SCALER, O_ASPECT, O_SPEED, O_SEEK, O_RESUME, O_AVDELAY, O_VOLUME, O_INFO, O_SUBS, O_SUBSIZE,
-	O_MOVEON, O_SCREENOFF, O_GAPLESS, O_COUNT };
+	O_MOVEON, O_SCREENOFF, O_GAPLESS, O_RESUMEM, O_NPVIEW, O_MINIVIZ, O_COUNT };
 static const char *opt_names[O_COUNT] = { "Stream buffer", "Reconnect live streams", "GPU decoding", "Scaling filter", "Picture shape", "Decoding",
-	"Seek step", "Resume movies", "Sound timing", "Volume", "Technical overlay", "Subtitles at start", "Subtitle size",
-	"Queued streams move on", "Screen off while playing", "Gapless playback" };
+	"Seek step", "Resume videos", "Sound timing", "Volume", "Technical overlay", "Subtitles at start", "Subtitle size",
+	"Queued streams move on", "Screen off while playing", "Gapless playback", "Resume music", "Now Playing view",
+	"Cover view visualizer" };
 /* the three tabs of Options and their settings, in order */
 static const char *const opt_tab_names[] = { "General", "Audio", "Video" };
 static const int opt_tab[3][O_COUNT + 1] = {
-	{ O_RESUME, O_SEEK, O_BUFFER, O_RECONNECT, O_MOVEON, O_SCREENOFF, O_GAPLESS, O_INFO, -1 },
-	{ O_VOLUME, O_AVDELAY, -1 },
-	{ O_HWDEC, O_SPEED, O_SCALER, O_ASPECT, O_SUBS, O_SUBSIZE, -1 },
+	{ O_SEEK, O_BUFFER, O_RECONNECT, O_MOVEON, O_SCREENOFF, O_GAPLESS, O_INFO, -1 },
+	{ O_VOLUME, O_AVDELAY, O_RESUMEM, O_NPVIEW, O_MINIVIZ, -1 },
+	{ O_RESUME, O_HWDEC, O_SPEED, O_SCALER, O_ASPECT, O_SUBS, O_SUBSIZE, -1 },
 };
 
 static void opt_value(int o, char *b, size_t n)
@@ -91,6 +92,9 @@ static void opt_value(int o, char *b, size_t n)
 	case O_MOVEON: if (cfg.move_on_min) snprintf(b, n, "%d min", cfg.move_on_min); else snprintf(b, n, "Off"); break;
 	case O_SCREENOFF: snprintf(b, n, "%s", cfg.screen_off_play ? "Sound only" : "Never"); break;
 	case O_GAPLESS: snprintf(b, n, "%s", cfg.gapless ? "On" : "Off"); break;
+	case O_RESUMEM: snprintf(b, n, "%s", cfg.resume_music ? "On" : "Off"); break;
+	case O_NPVIEW: snprintf(b, n, "%s", viz_names[cfg.viz]); break;
+	case O_MINIVIZ: snprintf(b, n, "%s", cfg.mini_viz ? viz_names[cfg.mini_viz] : "Off"); break;
 	}
 }
 static const char *opt_help(int o)
@@ -103,7 +107,7 @@ static const char *opt_help(int o)
 	case O_ASPECT: return "Key A changes this during playback";
 	case O_SPEED: return "Software decoding only: short cuts";
 	case O_SEEK: return "Seconds per left/right press";
-	case O_RESUME: return "Continue a movie where it was stopped";
+	case O_RESUME: return "Continue a video where it was stopped";
 	case O_AVDELAY: return "Sound against picture; keys J and K";
 	case O_VOLUME: return "This player only; system: Options menu";
 	case O_INFO: return "Codec, frames, buffer; key I";
@@ -112,6 +116,9 @@ static const char *opt_help(int o)
 	case O_MOVEON: return "A live stream in the queue gives way to the next entry after this time";
 	case O_SCREENOFF: return "Sound without a picture: the screen switches off as in the launcher's Options";
 	case O_GAPLESS: return "Sound files in the queue follow each other without a pause";
+	case O_RESUMEM: return "Continue a sound file where it was stopped";
+	case O_NPVIEW: return "What Now Playing shows when a song starts; key V changes it";
+	case O_MINIVIZ: return "A small visualizer under the titles in the cover view";
 	}
 	return "";
 }
@@ -134,6 +141,9 @@ static void opt_change(int o, int d)
 	case O_MOVEON: { int k = 0; while (k < 4 && moveon_steps[k] < cfg.move_on_min) k++; k = (k + 5 + d) % 5; cfg.move_on_min = moveon_steps[k]; break; }
 	case O_SCREENOFF: cfg.screen_off_play = !cfg.screen_off_play; break;
 	case O_GAPLESS: cfg.gapless = !cfg.gapless; break;
+	case O_RESUMEM: cfg.resume_music = !cfg.resume_music; break;
+	case O_NPVIEW: cfg.viz = (cfg.viz + VIZ_COUNT + d) % VIZ_COUNT; break;
+	case O_MINIVIZ: cfg.mini_viz = (cfg.mini_viz + VIZ_COUNT + d) % VIZ_COUNT; break;
 	}
 }
 
@@ -181,29 +191,33 @@ static int options_screen(void)
 static int help_screen(void)
 {
 	static const char *const l[] = {
-		"Lists    F/X up/down   Z/C page",
-		"         ↵ open/play  ␣ add to queue",
+		"Lists    ↵ open/play  ␣ add to queue",
 		"         ⌫ folder above  ⇥ next tab",
+		"         N back to what plays",
 		"Playlist D remove  ⇧D all  ⇧F/X move",
 		"         S save as .m3u  O options",
 		"Playing  Z/C seek; live: channel",
-		"         F/X volume  ␣ pause  ⎋ back",
+		"         F/X volume  ␣ pause  ⌫ stop",
 		"         N/P next/previous  A shape",
 		"         T sound  S subtitles  M mute",
 		"         J/K sound earlier/later",
 		"         1-9 jump  I info  ↵ bar",
-		"Music    V cover / visualizer",
+		"Music    ⎋ lists  ⇥ playlist  V view",
 		"Arrow keys (Fn) work like F/X/Z/C.",
 	};
 	return nzk_help("Keys", "v" NZP_VERSION, l, (int)(sizeof(l) / sizeof(l[0])));
 }
 
 /* ---------------- playback ---------------- */
-enum { PLAY_BACK, PLAY_NEXT, PLAY_PREV, PLAY_QUIT, PLAY_ENDED, PLAY_FAILED,
+enum { PLAY_NEXT, PLAY_PREV, PLAY_ENDED, PLAY_FAILED,
        PLAY_GAPLESS };       /* ended, and the player already plays the next entry (pl_set_next) */
 enum { PF_LIST = 1,          /* played from a list: on a live stream Z/C go to the previous / next entry */
-       PF_QUEUE = 2,
-       PF_CONTINUE = 4 };    /* the player already plays this entry (gapless): it is not opened again */       /* played from the queue: errors are not shown (the queue moves on), "move on" applies */
+       PF_QUEUE = 2,         /* played from the queue: errors are not shown (the queue moves on), "move on" applies */
+       PF_SINGLE = 4 };      /* one file from the command line: leaving Now Playing stops it */
+/* the main screen's tabs (here because Tab in Now Playing goes to the Playlist) */
+enum { T_BROWSE, T_STREAM, T_PLAYLIST };
+static int tab;
+static struct nzk_list ql;                   /* the list of tab Playlist */
 
 static void draw_icon(int x, int y, enum pl_state st)
 {
@@ -335,11 +349,25 @@ static void np_format(char *b, size_t n, const struct pl_info *in)
 	else snprintf(b, n, "%s", codec);
 }
 
-static void draw_now_playing(const char *name, const struct pl_meta *m, const struct pl_info *in, const uint16_t *cover, int have_cover)
+static void np_titles(int x, int y, int cols, const char *title, const struct pl_meta *m, const char *tr, const char *fmt, int *y_out)
+{
+	const int lh = nzui_ch + 4;
+	nzk_text_scroll(x, y, NZK_HI, cols, title, 1); y += lh + 2;
+	if (m->artist[0]) { nzk_text_scroll(x, y, NZK_TEXT, cols, m->artist, 0); y += lh; }
+	if (m->album[0]) { nzk_text_scroll(x, y, NZK_TEXT2, cols, m->album, 0); y += lh; }
+	if (m->date[0]) { nzk_text(x, y, NZK_MUTED, cols, m->date); y += lh; }
+	y += 4;
+	if (tr[0]) { nzk_text(x, y, NZK_MUTED, cols, tr); y += lh; }
+	nzk_text(x, y, NZK_MUTED, cols, fmt); y += lh;
+	*y_out = y;
+}
+
+/* view: VIZ_COVER (the cover art and the titles beside it, or the titles alone if there is no
+ * art; the small visualizer of Options under them), or a visualizer under two lines of titles */
+static void draw_now_playing(const char *name, const struct pl_meta *m, const struct pl_info *in, const uint16_t *cover, int have_cover, int view)
 {
 	const char *title = m->title[0] ? m->title : name; char fmt[64], tr[64] = "", aa[520];
 	const int lh = nzui_ch + 4, y_end = nzui_h - OSD_H;        /* the bar at the bottom starts there */
-	int kind = cfg.viz == VIZ_COVER && !have_cover ? VIZ_SPECTRUM : cfg.viz;
 	nzui_clear(NZK_BG);
 	nzk_title("Now Playing", np_pos[0] ? np_pos : NULL);
 	np_format(fmt, sizeof(fmt), in);
@@ -348,57 +376,201 @@ static void draw_now_playing(const char *name, const struct pl_meta *m, const st
 		if (a > 0 && sl && atoi(sl + 1) > 0) snprintf(tr, sizeof(tr), "Track %d of %d", a, atoi(sl + 1));
 		else if (a > 0) snprintf(tr, sizeof(tr), "Track %d", a);
 	}
-	if (kind == VIZ_COVER) {                 /* the cover at the left, the titles beside it */
-		int x = 6 + COVER + 8, cols = (nzui_w - x - 4) / nzui_cw, y = NZK_TITLE_H + 6;
-		for (int j = 0; j < COVER; j++) memcpy(&nzui_fb[(NZK_TITLE_H + 4 + j) * SCR_W + 6], cover + j * COVER, COVER * 2);
-		nzk_text_scroll(x, y, NZK_HI, cols, title, 1); y += lh + 2;
-		if (m->artist[0]) { nzk_text_scroll(x, y, NZK_TEXT, cols, m->artist, 0); y += lh; }
-		if (m->album[0]) { nzk_text_scroll(x, y, NZK_TEXT2, cols, m->album, 0); y += lh; }
-		if (m->date[0]) { nzk_text(x, y, NZK_MUTED, cols, m->date); y += lh; }
-		y += 4;
-		if (tr[0]) { nzk_text(x, y, NZK_MUTED, cols, tr); y += lh; }
-		nzk_text(x, y, NZK_MUTED, cols, fmt);
+	if (view == VIZ_COVER && have_cover) {   /* the cover at the left, the titles beside it */
+		int x = 6 + COVER + 8, y, top = NZK_TITLE_H + 4, bottom = top + COVER;
+		for (int j = 0; j < COVER; j++) memcpy(&nzui_fb[(top + j) * SCR_W + 6], cover + j * COVER, COVER * 2);
+		np_titles(x, NZK_TITLE_H + 6, (nzui_w - x - 4) / nzui_cw, title, m, tr, fmt, &y);
+		if (cfg.mini_viz && bottom - y >= 16) viz_draw(cfg.mini_viz, x, y, nzui_w - x - 4, bottom - y);
+	} else if (view == VIZ_COVER) {          /* no art: the titles across the screen */
+		int y;
+		np_titles(8, NZK_TITLE_H + 8, NZK_COLS - 2, title, m, tr, fmt, &y);
+		if (cfg.mini_viz && y_end - 4 - y >= 16) viz_draw(cfg.mini_viz, 8, y + 2, nzui_w - 16, y_end - 6 - y);
 	} else {                                 /* the titles above, the visualizer below */
 		int y = NZK_TITLE_H + 4, vy;
 		nzk_text_scroll(4, y, NZK_HI, NZK_COLS - 1, title, 1); y += lh;
-		if (m->artist[0] && m->album[0]) snprintf(aa, sizeof(aa), "%s \u00B7 %s", m->artist, m->album);
+		if (m->artist[0] && m->album[0]) snprintf(aa, sizeof(aa), "%s · %s", m->artist, m->album);
 		else snprintf(aa, sizeof(aa), "%s", m->artist[0] ? m->artist : m->album[0] ? m->album : fmt);
 		nzk_text_scroll(4, y, NZK_TEXT2, NZK_COLS - 1, aa, 0); y += lh + 2;
 		vy = y;
-		viz_draw(kind, 4, vy, nzui_w - 8, y_end - 4 - vy);
+		viz_draw(view, 4, vy, nzui_w - 8, y_end - 4 - vy);
 	}
 }
 
-/* Play one item.  A file (not a network address) resumes where it was left. */
-static int play(const char *url, const char *title, const char *ua, const char *ref, int flags, const char *next)
+/* ---------------- the playing session ----------------
+ * What plays belongs to the session, not to a screen: the Now Playing screen shows it and
+ * takes keys (np_loop), but sound goes on when the user goes back to the lists, and the
+ * session moves on through its list from the lists' screens too (bg_poll, the kit's key
+ * waiting).  Videos stop when their screen is left. */
+static struct sess {
+	int on, flags, pos, qfails;              /* pos: for the queue, queue_cur is used */
+	struct ilist own;                        /* the list played, when it is not the queue */
+	char url[1100], title[512], ua[256], ref[600], song_url[1100];
+	int synth, song, track, next_set, resumed, reconnects, played, fails;
+	double start, live_since, opened_at, retry_at;
+	int have_cover, view; double meta_at; struct pl_meta meta; uint16_t cover[COVER * COVER];
+	char msg[200];                           /* why the list stopped, for whoever shows it */
+} S;
+static int np_active;                        /* the Now Playing screen runs the session itself */
+
+static struct ilist *sess_list(void) { return (S.flags & PF_QUEUE) ? &queue : &S.own; }
+static int *sess_pos(void) { return (S.flags & PF_QUEUE) ? &queue_cur : &S.pos; }
+static const char *sess_local(void) { return is_url(S.url) || S.synth ? NULL : S.url; }
+
+static int is_sound_name(const char *n)       /* resume: sound files have their own setting */
 {
-	const char *local_path = is_url(url) || synth_kind(url) ? NULL : url;   /* resume: not for computed music */
-	char song_url[1100] = ""; int song = 0;      /* computed music with several songs: the one playing (1..) */
-#define OPEN_SONG(k) do { const char *h_ = strstr(url, "#nzsong="); \
-		snprintf(song_url, sizeof(song_url), "%.*s#nzsong=%d", h_ ? (int)(h_ - url) : (int)strlen(url), url, (k)); \
-		song = (k); pl_close(); pl_open(song_url, NULL, NULL, 0); osd_until = now_s() + 4; opened_at = 0; next_set = 0; \
-		have_cover = -1; } while (0)   /* titles and cover art of the new song */
+	static const char *const e[] = { "mp3", "mp2", "m4a", "m4b", "aac", "flac", "ogg", "oga", "opus", "wav", "aif", "aiff", "wma", "ac3", "mka", "amr", "ape", "wv" };
+	const char *d = strrchr(n, '.');
+	for (unsigned i = 0; d && i < sizeof(e) / sizeof(e[0]); i++) if (!strcasecmp(d + 1, e[i])) return 1;
+	return 0;
+}
+static int resume_wanted(const char *path) { return is_sound_name(path) ? cfg.resume_music : cfg.resume; }
+
+static const char *sess_gl_next(void)
+{
+	struct ilist *l = sess_list(); int p = *sess_pos();
+	return cfg.gapless && (S.flags & PF_QUEUE) && p + 1 < l->n && is_media(l->it[p + 1].url) ? l->it[p + 1].url : NULL;
+}
+static void sess_save_resume(void)
+{
+	const char *lp = sess_local(); double pos, dur; enum pl_state st;
+	if (!lp || !resume_wanted(lp)) return;
+	pos = pl_position(); dur = pl_duration(); st = pl_state();
+	if (st != PL_OPENING && st != PL_ERROR && dur > 60) resume_set(lp, st == PL_ENDED || pos > dur - 15 || pos < 5 ? 0 : pos - 2);
+}
+static void sess_stop(void)
+{
+	if (!S.on) return;
+	sess_save_resume();
+	pl_close();
+	S.on = 0; np_pos[0] = 0;
+	plat_allow_idle(1);
+	cfg_save();
+}
+
+/* the entry at the session's position; cont: the player plays it already (gapless) */
+static int sess_open_item(int cont)
+{
+	struct ilist *l = sess_list(); int p = *sess_pos(); struct item *it; const char *lp;
+	if (p < 0 || p >= l->n) { sess_stop(); return -1; }
+	it = &l->it[p];
+	snprintf(S.url, sizeof(S.url), "%s", it->url); snprintf(S.title, sizeof(S.title), "%s", it->title);
+	snprintf(S.ua, sizeof(S.ua), "%s", it->ua ? it->ua : ""); snprintf(S.ref, sizeof(S.ref), "%s", it->ref ? it->ref : "");
+	S.synth = synth_kind(S.url) != 0; S.song_url[0] = 0; S.song = 0;
+	S.live_since = now_s(); S.opened_at = S.retry_at = 0; S.reconnects = S.played = S.fails = S.resumed = 0;
+	S.have_cover = -1; S.meta_at = 0; S.view = cfg.viz; S.next_set = 0; S.start = 0;
+	if (l->n > 1) snprintf(np_pos, sizeof(np_pos), "%d/%d", p + 1, l->n); else np_pos[0] = 0;
+	lp = sess_local();
+	if (!cont && lp && resume_wanted(lp)) S.start = resume_get(lp);
+	if (!cont) { pl_open(S.url, S.ua[0] ? S.ua : NULL, S.ref[0] ? S.ref : NULL, S.start); S.track = 0; }
+	else S.track = pl_track();
+	S.resumed = S.start > 1;
+	if (!S.synth) { pl_set_next(sess_gl_next()); S.next_set = 1; }
+	S.on = 1;
+	return 0;
+}
+static void sess_open_song(int k)                /* another song of a file with several */
+{
+	const char *h = strstr(S.url, "#nzsong=");
+	snprintf(S.song_url, sizeof(S.song_url), "%.*s#nzsong=%d", h ? (int)(h - S.url) : (int)strlen(S.url), S.url, k);
+	S.song = k; pl_close(); pl_open(S.song_url, NULL, NULL, 0);
+	S.opened_at = 0; S.next_set = 0; S.have_cover = -1; S.view = cfg.viz;
+}
+
+/* starts playing l from pos (the queue is played in place, other lists are copied) */
+static void sess_start(struct ilist *l, int pos, int flags)
+{
+	sess_stop();
+	S.flags = flags | (l->n > 1 ? PF_LIST : 0); S.qfails = 0; S.msg[0] = 0;
+	il_clear(&S.own);
+	if (!(flags & PF_QUEUE)) for (int i = 0; i < l->n; i++) il_add(&S.own, l->it[i].url, l->it[i].title, l->it[i].ua, l->it[i].ref);
+	*sess_pos() = pos;
+	sess_open_item(0);
+}
+
+/* the session moves on: 1 another entry plays, 0 the list is over (session stopped) */
+static int sess_advance(int why)
+{
+	struct ilist *l = sess_list(); int *p = sess_pos();
+	if (why == PLAY_GAPLESS) { const char *lp = sess_local(); if (lp) resume_set(lp, 0); (*p)++; return sess_open_item(1) == 0; }
+	if (why == PLAY_FAILED && (!(S.flags & PF_QUEUE) || ++S.qfails >= l->n)) { sess_stop(); return 0; }
+	if (why == PLAY_ENDED) S.qfails = 0;
+	sess_save_resume();
+	pl_close();
+	if (why == PLAY_ENDED || why == PLAY_FAILED) {
+		if (!(S.flags & PF_QUEUE) || *p + 1 >= l->n) { sess_stop(); return 0; }
+		(*p)++;
+	} else if (l->n > 0) *p = why == PLAY_NEXT ? (*p + 1) % l->n : (*p + l->n - 1) % l->n;
+	return sess_open_item(0) == 0;
+}
+
+/* One look at the player: gapless change-overs, the next song of a file, reconnecting live
+ * streams, the end of an entry.  1 another entry or song began, 0 nothing, -1 the session
+ * stopped (S.msg says why, if an error). */
+static int sess_step(enum pl_state st, const struct pl_info *in, double t)
+{
+	const char *lp = sess_local();
+	if (!S.on) return -1;
+	if (!S.next_set && st != PL_OPENING && st != PL_ERROR) { pl_set_next(in->songs <= 1 || in->song >= in->songs ? sess_gl_next() : NULL); S.next_set = 1; }
+	if (pl_track() != S.track) return sess_advance(PLAY_GAPLESS) ? 1 : -1;
+	if (st == PL_PLAYING) { if (!S.opened_at) S.opened_at = t; if (t - S.opened_at > 20) { S.played = 1; S.fails = 0; } }
+	if ((st == PL_ERROR || st == PL_ENDED) && !S.retry_at) {
+		int live = st == PL_ERROR ? is_url(S.url) : in->live && in->net;
+		if (live && cfg.reconnect && S.fails < (S.played ? 5 : 1)) { S.fails++; S.retry_at = t + 1.5; return 0; }
+		if (st == PL_ERROR) {
+			snprintf(S.msg, sizeof(S.msg), "%s", pl_error());
+			fprintf(stderr, "nz-player: %s: %s%s\n", S.title, S.msg, (S.flags & PF_QUEUE) ? "; the queue moves on" : "");
+			if (S.flags & PF_QUEUE) { int r = sess_advance(PLAY_FAILED); if (r) S.msg[0] = 0; return r ? 1 : -1; }
+			sess_stop(); return -1;
+		}
+		if (in->songs > 1 && in->song < in->songs) { sess_open_song(in->song + 1); return 1; }   /* the next song of the file */
+		if (lp) resume_set(lp, 0);
+		return sess_advance(PLAY_ENDED) ? 1 : -1;
+	}
+	if (S.retry_at && t >= S.retry_at) {
+		S.retry_at = 0; S.opened_at = 0; S.reconnects++;
+		pl_close(); pl_open(S.url, S.ua[0] ? S.ua : NULL, S.ref[0] ? S.ref : NULL, 0);
+		return 0;
+	}
+	/* a live stream played from the queue gives way after the time set in Options */
+	if ((S.flags & PF_QUEUE) && cfg.move_on_min && st == PL_PLAYING && pl_duration() <= 0 && t - S.live_since >= cfg.move_on_min * 60.0)
+		return sess_advance(PLAY_ENDED) ? 1 : -1;
+	return 0;
+}
+
+/* in the lists: the session goes on (the kit's key waiting comes here) */
+static char note[120]; static double note_until;
+#define NOTE(...) do { snprintf(note, sizeof(note), __VA_ARGS__); note_until = now_s() + 2.5; } while (0)
+static int bg_poll(struct nzui_event *ev, int timeout_ms)
+{
+	if (S.on && !np_active) {
+		struct pl_info in; enum pl_state st = pl_state();
+		pl_info(&in);
+		if (sess_step(st, &in, now_s()) < 0 && S.msg[0]) { NOTE("Cannot play: %s", S.msg); S.msg[0] = 0; }
+		else if (S.on && in.has_video && st == PL_PLAYING) { pl_pause(1); NOTE("A video is next: N shows it"); }   /* not without its screen */
+		if (timeout_ms < 0 || timeout_ms > 250) timeout_ms = 250;
+	}
+	return plat_poll(ev, timeout_ms);
+}
+
+/* ---------------- the Now Playing screen (and the screen of a video) ---------------- */
+enum { NP_BACK, NP_STOP, NP_QUIT, NP_PLAYLIST };
+static int np_loop(void)
+{
 	static uint16_t vframe[SCR_W * SCR_H];
 	struct nzui_event ev; struct pl_info in; enum pl_state st;
-	static uint16_t cover[COVER * COVER]; static struct pl_meta meta; int have_cover = -1; double meta_at = 0;
-	double osd_until, toast_until = 0, last_draw = 0, opened_at = 0, live_since = now_s(), retry_at = 0, start = 0;
-	char toast[80] = ""; int result = PLAY_BACK, muted_vol = -1, osd_pinned = 0, reconnects = 0, played = 0, fails = 0, wait = 20, resumed = 0;
-
-	int track = pl_track();
-	if (local_path && cfg.resume && !(flags & PF_CONTINUE)) start = resume_get(local_path);
+	double osd_until = now_s() + 4, toast_until = 0, last_draw = 0;
+	char toast[80] = ""; int result = NP_BACK, muted_vol = -1, osd_pinned = 0, wait = 20, hw_fails_seen = 0; static int lowmem_told;
+#define TOAST(...) do { snprintf(toast, sizeof(toast), __VA_ARGS__); toast_until = now_s() + 1.8; } while (0)
 	memset(vframe, 0, sizeof(vframe));
 	plat_allow_idle(0);
-	if (!(flags & PF_CONTINUE)) { pl_open(url, ua, ref, start); track = 0; }
-	/* gapless: what follows; for computed music once it is known that this is its last song */
-	const char *gl_next = cfg.gapless && (flags & PF_QUEUE) && next && is_media(next) ? next : NULL; int next_set = 0;
-	if (!synth_kind(url)) { pl_set_next(gl_next); next_set = 1; }
-	osd_until = now_s() + 4;
-	if (start > 1) { char t[16]; fmt_time(t, sizeof(t), start, start >= 3600); snprintf(toast, sizeof(toast), "Resumed at %s  0:restart", t); toast_until = now_s() + 4; resumed = 1; }
-#define TOAST(...) do { snprintf(toast, sizeof(toast), __VA_ARGS__); toast_until = now_s() + 1.8; } while (0)
-
-	int hw_fails_seen = 0; static int lowmem_told;
+	np_active = 1;
+	if (S.on && S.resumed && pl_state() == PL_OPENING) {
+		char t[16]; fmt_time(t, sizeof(t), S.start, S.start >= 3600);
+		snprintf(toast, sizeof(toast), "Resumed at %s  0:restart", t); toast_until = now_s() + 4;
+	}
 	for (;;) {
-		int changed, r; double t, pos, dur;
+		int changed, r, ev_step; double t, pos, dur;
+		if (!S.on) { result = NP_STOP; break; }
 		st = pl_state();
 		changed = pl_refresh(vframe, &wait);
 		t = now_s();
@@ -406,42 +578,27 @@ static int play(const char *url, const char *title, const char *ua, const char *
 		if (in.hw_fails > hw_fails_seen) { TOAST("GPU decoder failed: software"); toast_until = now_s() + 5.0; }
 		if (in.hw_lowmem && !lowmem_told) { TOAST("Need %dMB VRAM for HW decode: Using SW", HW_MIN_GPU_MB);   /* 38 characters: the most one line holds */ toast_until = now_s() + 6.0; lowmem_told = 1; }   /* once per start of the player */
 		hw_fails_seen = in.hw_fails;
-		if (!next_set && st != PL_OPENING && st != PL_ERROR) { pl_set_next(in.songs <= 1 || in.song >= in.songs ? gl_next : NULL); next_set = 1; }
-		if (pl_track() != track) {           /* gapless: the next entry plays already */
-			if (local_path) resume_set(local_path, 0);
-			return PLAY_GAPLESS;
+		ev_step = sess_step(st, &in, t);
+		if (ev_step < 0) {                   /* the list is over, or an entry could not be played */
+			if (S.msg[0]) { char m[200]; snprintf(m, sizeof(m), "%s", S.msg); S.msg[0] = 0; if (nzk_message("Cannot play", S.title, m) < 0) { result = NP_QUIT; break; } }
+			result = NP_STOP; break;
 		}
-		if (st == PL_PLAYING) { if (!opened_at) opened_at = t; if (t - opened_at > 20) { played = 1; fails = 0; } }
-
-		/* a live stream that stopped: open it again (a few times) */
-		if ((st == PL_ERROR || st == PL_ENDED) && !retry_at) {
-			int live = st == PL_ERROR ? is_url(url) && !local_path : in.live && in.net;
-			if (live && cfg.reconnect && fails < (played ? 5 : 1)) { fails++; retry_at = t + 1.5; }
-			else if (st == PL_ERROR) {
-				char e[160]; snprintf(e, sizeof(e), "%s", pl_error()); pl_close(); plat_allow_idle(1);
-				if (flags & PF_QUEUE) { fprintf(stderr, "nz-player: %s: %s; the queue moves on\n", title, e); return PLAY_FAILED; }
-				return nzk_message("Cannot play", title, e) < 0 ? PLAY_QUIT : PLAY_FAILED;
-			}
-			else if (in.songs > 1 && in.song < in.songs) { OPEN_SONG(in.song + 1); continue; }   /* the next song of the file */
-			else { if (local_path) resume_set(local_path, 0); result = PLAY_ENDED; break; }
-		}
-		if (retry_at && t >= retry_at) { retry_at = 0; opened_at = 0; reconnects++; pl_close(); pl_open(url, ua, ref, 0); continue; }
+		if (ev_step > 0) { osd_until = t + 4; memset(vframe, 0, sizeof(vframe)); last_draw = 0; continue; }
 
 		pos = pl_position(); dur = pl_duration();
-		/* a live stream played from the queue gives way after the time set in Options */
-		if ((flags & PF_QUEUE) && cfg.move_on_min && dur <= 0 && st == PL_PLAYING && t - live_since >= cfg.move_on_min * 60.0) { result = PLAY_ENDED; goto leave; }
 		int np = !in.has_video && in.has_audio && st != PL_OPENING && st != PL_ERROR;   /* Now Playing */
-		if (np && (have_cover < 0 || (in.live && t - meta_at > 5))) {
-			if (have_cover < 0) have_cover = find_cover(song_url[0] ? song_url : url, cover);
-			pl_meta(&meta); meta_at = t;
+		if (np && (S.have_cover < 0 || (in.live && t - S.meta_at > 5))) {
+			if (S.have_cover < 0) S.have_cover = find_cover(S.song_url[0] ? S.song_url : S.url, S.cover);
+			pl_meta(&S.meta); S.meta_at = t;
 		}
+		int moving = np && st == PL_PLAYING && (S.view != VIZ_COVER || cfg.mini_viz);
 		if (plat_screen_off()) last_draw = t;    /* nothing to draw */
-		else if (changed || t - last_draw > 0.2 || pl_sub_due() || (np && st == PL_PLAYING && (cfg.viz != VIZ_COVER || !have_cover) && t - last_draw > 0.033)) {
+		else if (changed || t - last_draw > 0.2 || pl_sub_due() || (moving && t - last_draw > 0.033)) {
 			int bar = osd_pinned || t < osd_until || st != PL_PLAYING || !in.has_video;
 			memcpy(nzui_fb, vframe, sizeof(vframe));
 			pl_sub_draw(nzui_fb, bar && in.has_video ? OSD_H : 0);   /* above the bar while it is shown */
-			if (np) draw_now_playing(title, &meta, &in, cover, have_cover > 0);
-			if (retry_at) draw_box(played ? "Stream stopped" : "No answer yet", played ? "Reconnecting..." : "Trying once more...");
+			if (np) draw_now_playing(S.title, &S.meta, &in, S.cover, S.have_cover > 0, S.view);
+			if (S.retry_at) draw_box(S.played ? "Stream stopped" : "No answer yet", S.played ? "Reconnecting..." : "Trying once more...");
 			else if (st == PL_OPENING) draw_box("Opening...", "Esc: cancel");
 			else if (st == PL_BUFFERING && in.net && in.buffer_need > 0.2) {
 				char b[32]; double f = in.buffered / in.buffer_need;
@@ -455,22 +612,27 @@ static int play(const char *url, const char *title, const char *ua, const char *
 				w = nzui_cw * c + 8;
 				dim(nzui_w - w - 2, ty, w, nzui_ch + 4); nzk_text(nzui_w - w + 2, ty + 2, NZK_HI, c, toast);
 			}
-			if (bar) draw_osd(title, retry_at ? PL_BUFFERING : st, &in, pos, dur, live_since, reconnects);
+			if (bar) draw_osd(S.title, S.retry_at ? PL_BUFFERING : st, &in, pos, dur, S.live_since, S.reconnects);
 			plat_present();
 			last_draw = t;
 		}
 
 		plat_allow_idle(st == PL_PAUSED || (cfg.screen_off_play && st == PL_PLAYING && in.has_audio && !in.has_video));
 		r = plat_poll(&ev, wait < 1 ? 1 : wait > 100 ? 100 : wait);
-		if (r < 0) { result = PLAY_QUIT; break; }
+		if (r < 0) { result = NP_QUIT; break; }
 		if (r != 1 || !ev.value) continue;
 		osd_until = now_s() + 3; last_draw = 0;
+		int sound_only = !in.has_video && st != PL_OPENING && st != PL_ERROR && !(S.flags & PF_SINGLE);
 		switch (ev.key) {
-		case KEY_ESC: case KEY_BACKSPACE: case KEY_Q: if (ev.value == 1) goto leave; break;
+		case KEY_ESC: case KEY_Q:            /* back to the lists; music goes on, a video stops */
+			if (ev.value == 1) { result = sound_only ? NP_BACK : NP_STOP; goto leave; }
+			break;
+		case KEY_BACKSPACE: if (ev.value == 1) { result = NP_STOP; goto leave; } break;   /* stop */
+		case KEY_TAB: if (ev.value == 1 && sound_only) { result = NP_PLAYLIST; goto leave; } break;
 		case KEY_SPACE: if (ev.value == 1 && st != PL_OPENING) pl_pause(!pl_paused()); break;
 		case KEY_LEFT: case KEY_Z: case KEY_RIGHT: case KEY_C:
-			if ((flags & PF_LIST) && local_path == NULL && (dur <= 0 || st == PL_OPENING || st == PL_ERROR)) {   /* live (or not open yet): change channel */
-				if (ev.value == 1) { result = ev.key == KEY_LEFT || ev.key == KEY_Z ? PLAY_PREV : PLAY_NEXT; goto leave; }
+			if ((S.flags & PF_LIST) && is_url(S.url) && (dur <= 0 || st == PL_OPENING || st == PL_ERROR)) {   /* live (or not open yet): change channel */
+				if (ev.value == 1) sess_advance(ev.key == KEY_LEFT || ev.key == KEY_Z ? PLAY_PREV : PLAY_NEXT);
 				break;
 			}
 			if (pl_seek_rel((ev.key == KEY_LEFT || ev.key == KEY_Z) ? -cfg.seek_s : cfg.seek_s) < 0 && st != PL_OPENING) TOAST("Live: cannot seek");
@@ -481,10 +643,10 @@ static int play(const char *url, const char *title, const char *ua, const char *
 			if (cfg.volume < 0) cfg.volume = 0;
 			muted_vol = -1; TOAST("Volume %d%%", cfg.volume);
 			break;
-		case KEY_V:                          /* Now Playing: cover art, spectrum, oscilloscope, VU meters */
+		case KEY_V:                          /* Now Playing: cover (or titles), spectrum, oscilloscope, VU meters */
 			if (ev.value == 1 && !in.has_video && in.has_audio) {
-				do cfg.viz = (cfg.viz + 1) % VIZ_COUNT; while (cfg.viz == VIZ_COVER && have_cover == 0);
-				TOAST("%s", viz_names[cfg.viz]);
+				S.view = (S.view + 1) % VIZ_COUNT;
+				TOAST("%s", S.view == VIZ_COVER && S.have_cover <= 0 ? "Titles" : viz_names[S.view]);
 			}
 			break;
 		case KEY_M: if (ev.value == 1) { if (muted_vol >= 0) { cfg.volume = muted_vol; muted_vol = -1; TOAST("Volume %d%%", cfg.volume); } else { muted_vol = cfg.volume; cfg.volume = 0; TOAST("Muted"); } } break;
@@ -499,71 +661,76 @@ static int play(const char *url, const char *title, const char *ua, const char *
 			TOAST("Sound %+d ms", cfg.av_delay_ms);
 			break;
 		case KEY_N:                          /* a file with several songs: its next song first */
-			if (ev.value == 1 && in.songs > 1 && in.song < in.songs) { OPEN_SONG(in.song + 1); TOAST("Song %d of %d", song, in.songs); break; }
-			if (ev.value == 1) { result = PLAY_NEXT; goto leave; } break;
+			if (ev.value != 1) break;
+			if (in.songs > 1 && in.song < in.songs) { sess_open_song(in.song + 1); TOAST("Song %d of %d", S.song, in.songs); }
+			else if (sess_list()->n > 1) sess_advance(PLAY_NEXT);
+			else pl_seek_abs(0);
+			break;
 		case KEY_P:
-			if (ev.value == 1 && in.songs > 1 && in.song > 1) { OPEN_SONG(in.song - 1); TOAST("Song %d of %d", song, in.songs); break; }
-			if (ev.value == 1) { result = PLAY_PREV; goto leave; } break;
+			if (ev.value != 1) break;
+			if (in.songs > 1 && in.song > 1) { sess_open_song(in.song - 1); TOAST("Song %d of %d", S.song, in.songs); }
+			else if (sess_list()->n > 1) sess_advance(PLAY_PREV);
+			else pl_seek_abs(0);
+			break;
 		case KEY_ENTER: if (ev.value == 1) { osd_pinned = !osd_pinned; if (!osd_pinned) osd_until = 0; } break;
 		case KEY_O:
-			if (ev.value == 1) {
-				int was = pl_paused();
-				pl_pause(1);
-				if (options_screen() < 0) { result = PLAY_QUIT; goto leave; }
-				pl_pause(was);
+			if (ev.value == 1) {             /* a video waits; music goes on (and on to the next entry) */
+				int was = pl_paused(), video = in.has_video;
+				if (video) pl_pause(1);
+				np_active = 0;
+				r = options_screen();
+				np_active = 1;
+				if (r < 0) { result = NP_QUIT; goto leave; }
+				if (video) pl_pause(was);
 			}
 			break;
-		case KEY_0: if (ev.value == 1 && (resumed || in.seekable)) { pl_seek_abs(0); resumed = 0; } break;
+		case KEY_0: if (ev.value == 1 && (S.resumed || in.seekable)) { pl_seek_abs(0); S.resumed = 0; } break;
 		default:
 			if (ev.value == 1 && ev.key >= KEY_1 && ev.key <= KEY_9 && dur > 0) pl_seek_abs(dur * (ev.key - KEY_1 + 1) / 10.0);
 			break;
 		}
 	}
 leave:
-	if (local_path && cfg.resume) {
-		double pos = pl_position(), dur = pl_duration();
-		st = pl_state();
-		if (st != PL_OPENING && st != PL_ERROR && dur > 60) resume_set(local_path, st == PL_ENDED || pos > dur - 15 || pos < 5 ? 0 : pos - 2);
-	}
-	pl_close();
+	np_active = 0;
+	if (result != NP_BACK && result != NP_PLAYLIST) sess_stop();
 	cfg_save();
 	plat_allow_idle(1);
 	return result;
 #undef TOAST
-#undef OPEN_SONG
 }
 
 /* ---------------- playing a list ---------------- */
-/* Plays l from *pos.  N / P (and Z / C on a live stream) move through the list.  From the
- * queue (PF_QUEUE) the next entry follows when one ends or cannot be played; otherwise the
- * end of an entry ends the list.  Returns -1 if the program should leave. */
-static int play_list_(struct ilist *l, int *pos, int flags)
+/* Plays l from *pos on the Now Playing screen.  N / P (and Z / C on a live stream) move
+ * through the list.  From the queue (PF_QUEUE) the next entry follows when one ends or cannot
+ * be played; otherwise the end of an entry ends the list.  Music goes on when the screen is
+ * left with Esc (or Tab, to the Playlist).  Returns -1 if the program should leave. */
+static int play_list(struct ilist *l, int *pos, int flags)
 {
-	int fails = 0, cont = 0;
-	while (l->n > 0 && *pos >= 0 && *pos < l->n) {
-		struct item *it = &l->it[*pos]; int r;
-		if (flags & PF_QUEUE) queue_cur = *pos;
-		if (l->n > 1) snprintf(np_pos, sizeof(np_pos), "%d/%d", *pos + 1, l->n); else np_pos[0] = 0;
-		r = play(it->url, it->title, it->ua, it->ref, flags | (l->n > 1 ? PF_LIST : 0) | cont, *pos + 1 < l->n ? l->it[*pos + 1].url : NULL);
-		cont = 0;
-		if (r == PLAY_GAPLESS) { (*pos)++; cont = PF_CONTINUE; continue; }
-		if (r == PLAY_QUIT) return -1;
-		if (r == PLAY_FAILED && (!(flags & PF_QUEUE) || ++fails >= l->n)) return 0;
-		if (r != PLAY_FAILED) fails = 0;
-		if (r == PLAY_ENDED || r == PLAY_FAILED) {
-			if (!(flags & PF_QUEUE) || *pos + 1 >= l->n) return 0;
-			(*pos)++;
-		} else if (r == PLAY_NEXT) *pos = (*pos + 1) % l->n;
-		else if (r == PLAY_PREV) *pos = (*pos + l->n - 1) % l->n;
-		else return 0;
-	}
-	return 0;
+	int r;
+	sess_start(l, *pos, flags);
+	r = np_loop();
+	if (S.on) *pos = *sess_pos();
+	if (r == NP_PLAYLIST) { tab = T_PLAYLIST; if (queue_cur >= 0 && queue_cur < queue.n) ql.sel = queue_cur; }
+	return r == NP_QUIT ? -1 : 0;
 }
-static int play_list(struct ilist *l, int *pos, int flags) { int r = play_list_(l, pos, flags); np_pos[0] = 0; return r; }
+static int play_one(const char *url, const char *title, int flags)
+{
+	struct ilist il = {0}; int pos = 0, r = 0;
+	if (!il_add(&il, url, title, NULL, NULL)) r = play_list(&il, &pos, flags);
+	il_clear(&il);
+	return r;
+}
+/* back to the Now Playing screen of what plays */
+static int np_enter(void)
+{
+	int r;
+	if (!S.on) return 0;
+	r = np_loop();
+	if (r == NP_PLAYLIST) { tab = T_PLAYLIST; if (queue_cur >= 0 && queue_cur < queue.n) ql.sel = queue_cur; }
+	return r == NP_QUIT ? -1 : 0;
+}
 
 /* a short note in place of the path line ("3 added to the queue") */
-static char note[120]; static double note_until;
-#define NOTE(...) do { snprintf(note, sizeof(note), __VA_ARGS__); note_until = now_s() + 2.5; } while (0)
 static void sub_or_note(int y, const char *s, int keep_end)
 {
 	if (now_s() < note_until) nzk_text(4, y, NZK_HI, NZK_COLS - 1, note);
@@ -589,7 +756,7 @@ static int list_view(const char *path)
 	struct nzk_list gl = {0}, cl = {0}; const int rows = NZK_ROWS;
 	const char *base = strrchr(path, '/'); base = base ? base + 1 : path;
 	r = m3u_load(path, &m);
-	if (r == 1) { r = play(path, base, NULL, NULL, 0, NULL); return r == PLAY_QUIT ? -1 : 0; }   /* one HLS stream */
+	if (r == 1) return play_one(path, base, 0);   /* one HLS stream */
 	if (r < 0 || !m.n) { m3u_free(&m); return nzk_message("List", base, r < 0 ? "The file cannot be read." : "Nothing to play in this file.") < 0 ? -1 : 0; }
 	if (!(view = malloc((size_t)m.n * sizeof(int)))) { m3u_free(&m); return 0; }
 	if (m.ngroups < 2) group = -2;
@@ -648,12 +815,8 @@ quit:
 }
 
 /* ---------------- the tabs Browse and Stream ---------------- */
-enum { T_BROWSE, T_STREAM, T_PLAYLIST };
 struct ent { char *name; int dir; long long size; };
 static struct browser { char dir[512]; struct ent *e; struct nzk_list l; } br[2];   /* l.n: entries */
-static int tab;
-static struct nzk_list ql;                   /* the list of tab Playlist */
-
 static int ent_cmp(const void *a, const void *b)
 {
 	const struct ent *x = a, *y = b;
@@ -754,9 +917,13 @@ static void draw_main(void)
 {
 	char t2[32]; const char *tabs[3] = { "Browse", "Stream", t2 };
 	const int y0 = NZK_TAB_LIST_Y, rows = NZK_TAB_ROWS;
-	if (queue.n) snprintf(t2, sizeof(t2), "Playlist %d", queue.n); else snprintf(t2, sizeof(t2), "Playlist");
+	if (queue.n) snprintf(t2, sizeof(t2), "Playlist (%d)", queue.n); else snprintf(t2, sizeof(t2), "Playlist");
 	nzk_begin();
-	nzk_title("Media Player", NULL);
+	{   /* what plays in the background: N goes back to it */
+		char st[24] = "";
+		if (S.on) { char tm[16]; fmt_time(tm, sizeof(tm), pl_position(), 0); snprintf(st, sizeof(st), "%s %s", pl_paused() ? "Paused" : "Playing", tm); }
+		nzk_title("Media Player", st[0] ? st : NULL);
+	}
 	nzk_tabrow(tabs, 3, tab);
 	if (tab == T_PLAYLIST) {
 		char hdr[64]; int any = queue_cur >= 0 && queue_cur < queue.n;
@@ -817,15 +984,18 @@ static int playlist_key(int key)
 	if (nzk_nav(key)) { nzk_list_move(&ql, nzk_nav(key), NZK_TAB_ROWS); return 0; }
 	if (key == KEY_ENTER) {
 		int pos = ql.sel;
-		if (play_list(&queue, &pos, PF_QUEUE) < 0) return -1;
-		if (queue_cur >= 0) ql.sel = queue_cur;
+		if (S.on && (S.flags & PF_QUEUE) && ql.sel == queue_cur) { if (np_enter() < 0) return -1; }   /* the entry playing: its screen */
+		else if (play_list(&queue, &pos, PF_QUEUE) < 0) return -1;
+		if (queue_cur >= 0 && queue_cur < queue.n) ql.sel = queue_cur;
 	} else if (key == KEY_D && nzk_shift) {
 		int r = nzk_confirm("Playlist", "Remove every entry from the queue?", NULL, "remove all");
 		if (r < 0) return -1;
-		if (r) { il_clear(&queue); queue_cur = -1; ql.sel = ql.top = 0; queue_save(); }
+		if (r) { if (S.on && (S.flags & PF_QUEUE)) sess_stop(); il_clear(&queue); queue_cur = -1; ql.sel = ql.top = 0; queue_save(); }
 	} else if (key == KEY_D) {
 		il_del(&queue, ql.sel);
-		if (queue_cur == ql.sel) queue_cur = -1; else if (queue_cur > ql.sel) queue_cur--;
+		/* the entry playing goes on playing; the one after it (now in its place) follows */
+		if (queue_cur == ql.sel) queue_cur = S.on && (S.flags & PF_QUEUE) ? ql.sel - 1 : -1;
+		else if (queue_cur > ql.sel) queue_cur--;
 		queue_save();
 	} else if (key == KEY_S) {
 		char name[96] = "", dir[600], p[800]; struct stat st; int r; const char *h = getenv("HOME");
@@ -862,11 +1032,13 @@ int main(int argc, char **argv)
 		streams_dir(br[1].dir, sizeof(br[1].dir));
 	}
 	if (plat_init()) { fprintf(stderr, "nz-player: no display\n"); return 1; }
+	nzk_poll_fn = bg_poll;                   /* music goes on while the lists are shown */
 	plat_allow_idle(1);
 	if (argc > 1) {                          /* nz-player FILE-or-URL: play it, then leave */
 		const char *b = strrchr(argv[1], '/');
 		if (is_list(argv[1]) && !is_url(argv[1])) list_view(argv[1]);
-		else play(argv[1], b && b[1] ? b + 1 : argv[1], NULL, NULL, 0, NULL);
+		else play_one(argv[1], b && b[1] ? b + 1 : argv[1], PF_SINGLE);
+		sess_stop();
 		plat_quit();
 		return 0;
 	}
@@ -882,6 +1054,7 @@ int main(int argc, char **argv)
 		if (ev.value == 1 && nzk_leave(ev.key)) break;   /* Q, or Esc twice */
 		if (ev.key == KEY_TAB) { if (ev.value == 1) tab = (tab + (nzk_shift ? 2 : 1)) % 3; continue; }
 		if (ev.key == KEY_O && ev.value == 1) { if (options_screen() < 0) break; continue; }
+		if (ev.key == KEY_N && ev.value == 1 && S.on) { if (np_enter() < 0) break; continue; }   /* back to what plays */
 		if (ev.key == KEY_H && ev.value == 1) { if (help_screen() < 0) break; continue; }
 		if (!b) {
 			if ((nzk_nav(ev.key) || ev.value == 1) && playlist_key(ev.key) < 0) break;
@@ -905,6 +1078,7 @@ int main(int argc, char **argv)
 			}
 		}
 	}
+	sess_stop();
 	cfg_save();
 	queue_save();
 	plat_quit();

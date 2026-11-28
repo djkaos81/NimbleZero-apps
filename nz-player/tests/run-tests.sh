@@ -36,7 +36,7 @@ K="down,down,enter,wait:6000,shot:$W/4.ppm,wait:100"
 NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
 ok "silent clip plays to its end and returns to the selector" "[ $rc -eq 0 ] && [ $(colours "$W/4.ppm") -lt 40 ]"
 
-K="down,down,down,enter,wait:1500,up,up,wait:300,esc,o,tab,tab,down,down,right,esc,wait:100"
+K="down,down,down,enter,wait:1500,up,up,wait:300,backspace,o,tab,tab,down,down,down,right,esc,wait:100"
 NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
 ok "sound-only file; volume and options are saved" "[ $rc -eq 0 ] && grep -q '^volume=90\$' '$W/cfg/config' && grep -q '^scaler=0\$' '$W/cfg/config'"
 
@@ -72,7 +72,15 @@ ffmpeg -loglevel error -y -f lavfi -i "sine=f=440:r=44100:d=8" -i "$W/cover.png"
 	-metadata title="Song" -metadata artist="Band" -metadata album="Album" -metadata track="3/12" "$W/np/song.mp3"
 K="enter,wait:1500,shot:$W/np1.ppm,v,wait:1000,shot:$W/np2.ppm,esc,wait:100"
 HOME="$W/np" NZP_CONFIG_DIR="$W/cfgnp" NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
-ok "Now Playing: cover art, then the spectrum" "[ $rc -eq 0 ] && [ \$(colours $W/np1.ppm) -gt 60 ] && [ \$(colours $W/np2.ppm) -lt 40 ] && grep -q '^viz=1' '$W/cfgnp/config'"
+ok "Now Playing: cover art, then the spectrum" "[ $rc -eq 0 ] && [ \$(colours $W/np1.ppm) -gt 60 ] && [ \$(colours $W/np2.ppm) -lt 40 ]"
+
+# music goes on in the lists: the queue of two 3 s files is started, Esc goes back to the
+# lists at once, and the second file still follows there; N comes back to Now Playing
+mkdir -p "$W/bg" "$W/cfgb"
+ffmpeg -loglevel error -y -f lavfi -i "sine=f=440:d=3" "$W/bg/a.mp3"; cp "$W/bg/a.mp3" "$W/bg/b.mp3"
+K="space,down,space,tab,tab,enter,wait:800,esc,wait:300,shot:$W/bg1.ppm,wait:3500,n,wait:500,shot:$W/bg2.ppm,esc,wait:3000,esc,esc"
+HOME="$W/bg" NZP_CONFIG_DIR="$W/cfgb" NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
+ok "music goes on in the lists, the queue moves on there, N comes back" "[ $rc -eq 0 ] && grep -q 'gapless: now playing the next file' '$W/log' && ! cmp -s $W/bg1.ppm $W/bg2.ppm"
 
 # cover art from image files: a folder image (any case: Folder.JPG), and an image with the
 # file's own name (b.png, red) that wins over it
