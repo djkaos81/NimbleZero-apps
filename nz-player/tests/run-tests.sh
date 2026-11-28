@@ -74,6 +74,17 @@ K="enter,wait:1500,shot:$W/np1.ppm,v,wait:1000,shot:$W/np2.ppm,esc,wait:100"
 HOME="$W/np" NZP_CONFIG_DIR="$W/cfgnp" NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
 ok "Now Playing: cover art, then the spectrum" "[ $rc -eq 0 ] && [ \$(colours $W/np1.ppm) -gt 60 ] && [ \$(colours $W/np2.ppm) -lt 40 ] && grep -q '^viz=1' '$W/cfgnp/config'"
 
+# cover art from image files: a folder image (any case: Folder.JPG), and an image with the
+# file's own name (b.png, red) that wins over it
+mkdir -p "$W/art" "$W/cfga"
+ffmpeg -loglevel error -y -f lavfi -i "sine=f=440:d=6" "$W/art/a.mp3"; cp "$W/art/a.mp3" "$W/art/b.mp3"
+ffmpeg -loglevel error -y -f lavfi -i testsrc2=s=300x300 -frames:v 1 "$W/art/Folder.JPG"
+ffmpeg -loglevel error -y -f lavfi -i "color=c=red:s=200x100" -frames:v 1 "$W/art/b.png"
+K="enter,wait:1500,shot:$W/art1.ppm,esc,down,enter,wait:1500,shot:$W/art2.ppm,esc,wait:100"
+HOME="$W/art" NZP_CONFIG_DIR="$W/cfga" NZP_KEYS="$K" timeout 60 "$@" 2>"$W/log"; rc=$?
+px() { ffmpeg -loglevel error -i "$1" -vf "crop=1:1:$2:$3" -f rawvideo -pix_fmt rgb24 - 2>/dev/null | od -An -tu1 | tr -s ' '; }
+ok "cover art: folder image, then an image with the file's own name" "[ $rc -eq 0 ] && [ \$(colours $W/art1.ppm) -gt 60 ] && [ \"\$(px $W/art2.ppm 60 70)\" = ' 248 0 0' ]"
+
 # computed music: a tracker module (libopenmpt) plays to its end; a SID tune with two songs
 # (libsidplayfp): N goes to the second song of the file
 mkdir -p "$W/mus" "$W/cfgm"; cp "$(dirname "$0")/media/scale.mod" "$(dirname "$0")/media/tone.sid" "$W/mus/"

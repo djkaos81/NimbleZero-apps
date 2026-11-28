@@ -288,6 +288,43 @@ static void draw_info(const struct pl_info *in)
 #define COVER 112                            /* cover art, square */
 static char np_pos[16];                      /* position in the queue, for the title bar ("3/12") */
 
+/* The cover art of a file on the Cardputer, in this order: an image with the file's own name
+ * ("Song.mp3" -> "Song.jpg", "Song.png"), the picture inside the file, an image of the
+ * folder ("cover", "folder", "front", "album" .jpg/.jpeg/.png, any case).  1 if found. */
+static int find_cover(const char *url, uint16_t *out)
+{
+	static const char *const ext[] = { "jpg", "jpeg", "png" };
+	static const char *const names[] = { "cover", "folder", "front", "album" };
+	char path[1024], dir[1024], base[512], *h, *sl, *dot; DIR *d; struct dirent *e; int ok = 0;
+	if (is_url(url)) return pl_cover(out, COVER);
+	snprintf(path, sizeof(path), "%s", url);
+	if ((h = strstr(path, "#nzsong="))) *h = 0;    /* a song of a file with several */
+	sl = strrchr(path, '/');
+	snprintf(dir, sizeof(dir), "%.*s", sl ? (int)(sl - path) : 1, sl ? path : ".");
+	if (sl == path) snprintf(dir, sizeof(dir), "/");
+	snprintf(base, sizeof(base), "%s", sl ? sl + 1 : path);
+	if ((dot = strrchr(base, '.'))) *dot = 0;
+	/* the folder's names, compared without regard to case */
+	char same[1024] = "", folder[1024] = ""; int folder_rank = 99;
+	if ((d = opendir(dir))) {
+		while ((e = readdir(d))) {
+			char nm[512], *x; int ei = -1;
+			snprintf(nm, sizeof(nm), "%s", e->d_name);
+			if (!(x = strrchr(nm, '.'))) continue;
+			for (int k = 0; k < 3; k++) if (!strcasecmp(x + 1, ext[k])) ei = k;
+			if (ei < 0) continue;
+			*x = 0;
+			if (!strcasecmp(nm, base) && !same[0]) snprintf(same, sizeof(same), "%s/%s", dir, e->d_name);
+			for (int k = 0; k < 4; k++) if (!strcasecmp(nm, names[k]) && k < folder_rank) { folder_rank = k; snprintf(folder, sizeof(folder), "%s/%s", dir, e->d_name); }
+		}
+		closedir(d);
+	}
+	if (same[0] && (ok = pl_image_file(same, out, COVER))) return ok;
+	if ((ok = pl_cover(out, COVER))) return ok;
+	if (folder[0]) ok = pl_image_file(folder, out, COVER);
+	return ok;
+}
+
 static void np_format(char *b, size_t n, const struct pl_info *in)
 {
 	char codec[24]; int i;
@@ -336,7 +373,7 @@ static void draw_now_playing(const char *name, const struct pl_meta *m, const st
 static int play(const char *url, const char *title, const char *ua, const char *ref, int flags, const char *next)
 {
 	const char *local_path = is_url(url) || synth_kind(url) ? NULL : url;   /* resume: not for computed music */
-	char song_url[1100]; int song = 0;      /* computed music with several songs: the one playing (1..) */
+	char song_url[1100] = ""; int song = 0;      /* computed music with several songs: the one playing (1..) */
 #define OPEN_SONG(k) do { const char *h_ = strstr(url, "#nzsong="); \
 		snprintf(song_url, sizeof(song_url), "%.*s#nzsong=%d", h_ ? (int)(h_ - url) : (int)strlen(url), url, (k)); \
 		song = (k); pl_close(); pl_open(song_url, NULL, NULL, 0); osd_until = now_s() + 4; opened_at = 0; next_set = 0; \
@@ -395,7 +432,7 @@ static int play(const char *url, const char *title, const char *ua, const char *
 		if ((flags & PF_QUEUE) && cfg.move_on_min && dur <= 0 && st == PL_PLAYING && t - live_since >= cfg.move_on_min * 60.0) { result = PLAY_ENDED; goto leave; }
 		int np = !in.has_video && in.has_audio && st != PL_OPENING && st != PL_ERROR;   /* Now Playing */
 		if (np && (have_cover < 0 || (in.live && t - meta_at > 5))) {
-			if (have_cover < 0) have_cover = pl_cover(cover, COVER);
+			if (have_cover < 0) have_cover = find_cover(song_url[0] ? song_url : url, cover);
 			pl_meta(&meta); meta_at = t;
 		}
 		if (plat_screen_off()) last_draw = t;    /* nothing to draw */

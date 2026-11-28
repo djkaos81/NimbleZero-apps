@@ -7,7 +7,7 @@
 #include "synth.h"
 #include "nzui_kit.h"   /* nzui.h and the shared look of NimbleZero apps (SDK) */
 
-#define NZP_VERSION "0.5.3"
+#define NZP_VERSION "0.5.4"
 #define SCR_W 320
 #define SCR_H 170
 
@@ -134,6 +134,7 @@ void   pl_close(void);
 struct pl_meta { char title[256], artist[256], album[256], track[256], date[256]; };
 void   pl_meta(struct pl_meta *m);      /* titles of the file playing */
 int    pl_cover(uint16_t *out, int size);   /* cover art fitted into size x size RGB565; 1 if there is one */
+int    pl_image_file(const char *path, uint16_t *out, int size);   /* a JPEG or PNG fitted the same way; 1 ok */
 int    pl_viz(int16_t *stereo, int n);  /* the n frames heard now; returns the sample rate (0: none yet) */
 void   pl_set_next(const char *url);
 /* visualizers (viz.c) */

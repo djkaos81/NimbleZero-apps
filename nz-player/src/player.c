@@ -1150,27 +1150,12 @@ void pl_meta(struct pl_meta *m)
 	pthread_mutex_unlock(&mx);
 }
 
-/* the picture inside a music file (cover art), fitted into size x size; 1 if there is one */
-int pl_cover(uint16_t *out, int size)
+/* a picture (one packet of an image codec) fitted into size x size RGB565, black around it */
+static int fit_picture(const AVPacket *pkt, const AVCodecParameters *par, uint16_t *out, int size)
 {
-	AVPacket *pkt = NULL; AVCodecParameters *par = avcodec_parameters_alloc(); AVCodecContext *c = NULL;
-	AVFrame *f = av_frame_alloc(); struct SwsContext *sw = NULL; int ok = 0;
-	if (!par || !f) goto done;
-	pthread_mutex_lock(&mx);
-	for (unsigned i = 0; P.ic && i < P.ic->nb_streams; i++) {
-		AVStream *st = P.ic->streams[i];
-		if ((st->disposition & AV_DISPOSITION_ATTACHED_PIC) && st->attached_pic.size > 0) {
-			pkt = av_packet_clone(&st->attached_pic);
-			avcodec_parameters_copy(par, st->codecpar);
-			break;
-		}
-	}
-	pthread_mutex_unlock(&mx);
-	if (!pkt) goto done;
-	{
-		const AVCodec *dec = avcodec_find_decoder(par->codec_id);
-		if (!dec || !(c = avcodec_alloc_context3(dec)) || avcodec_parameters_to_context(c, par) < 0 || avcodec_open2(c, dec, NULL) < 0) goto done;
-	}
+	AVCodecContext *c = NULL; AVFrame *f = av_frame_alloc(); struct SwsContext *sw = NULL; int ok = 0;
+	const AVCodec *dec = avcodec_find_decoder(par->codec_id);
+	if (!f || !dec || !(c = avcodec_alloc_context3(dec)) || avcodec_parameters_to_context(c, par) < 0 || avcodec_open2(c, dec, NULL) < 0) goto done;
 	if (avcodec_send_packet(c, pkt) < 0) goto done;
 	avcodec_send_packet(c, NULL);
 	if (avcodec_receive_frame(c, f) < 0 || f->width <= 0 || f->height <= 0) goto done;
@@ -1185,7 +1170,43 @@ int pl_cover(uint16_t *out, int size)
 		ok = sws_scale(sw, (const uint8_t *const *)f->data, f->linesize, 0, f->height, dst, ls) > 0;
 	}
 done:
-	sws_freeContext(sw); av_frame_free(&f); avcodec_free_context(&c); avcodec_parameters_free(&par); av_packet_free(&pkt);
+	sws_freeContext(sw); av_frame_free(&f); avcodec_free_context(&c);
+	return ok;
+}
+
+/* the picture inside a music file (cover art), fitted into size x size; 1 if there is one */
+int pl_cover(uint16_t *out, int size)
+{
+	AVPacket *pkt = NULL; AVCodecParameters *par = avcodec_parameters_alloc(); int ok = 0;
+	if (!par) return 0;
+	pthread_mutex_lock(&mx);
+	for (unsigned i = 0; P.opened && P.ic && i < P.ic->nb_streams; i++) {
+		AVStream *st = P.ic->streams[i];
+		if ((st->disposition & AV_DISPOSITION_ATTACHED_PIC) && st->attached_pic.size > 0) {
+			pkt = av_packet_clone(&st->attached_pic);
+			avcodec_parameters_copy(par, st->codecpar);
+			break;
+		}
+	}
+	pthread_mutex_unlock(&mx);
+	if (pkt) ok = fit_picture(pkt, par, out, size);
+	avcodec_parameters_free(&par); av_packet_free(&pkt);
+	return ok;
+}
+
+/* a JPEG or PNG file fitted into size x size; 1 if it could be read */
+int pl_image_file(const char *path, uint16_t *out, int size)
+{
+	AVFormatContext *ic = NULL; AVPacket *pkt = av_packet_alloc(); int ok = 0;
+	if (!pkt || avformat_open_input(&ic, path, NULL, NULL) < 0) { av_packet_free(&pkt); return 0; }
+	if (avformat_find_stream_info(ic, NULL) >= 0) {
+		int v = av_find_best_stream(ic, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
+		while (v >= 0 && av_read_frame(ic, pkt) >= 0) {
+			if (pkt->stream_index == v) { ok = fit_picture(pkt, ic->streams[v]->codecpar, out, size); break; }
+			av_packet_unref(pkt);
+		}
+	}
+	av_packet_free(&pkt); avformat_close_input(&ic);
 	return ok;
 }
 

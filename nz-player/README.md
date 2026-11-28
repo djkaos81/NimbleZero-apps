@@ -59,7 +59,9 @@ chain of the Cardputer lost the first moment of a stream, which cut off the firs
 
 **Now Playing.** Sound without a picture (music files, internet radio) shows the Now Playing
 screen: the title, artist, album, year, track number and format of the file, with its cover
-art (the picture inside the file) or a visualizer. **V** goes through them: cover art (left
+art or a visualizer. Cover art is, in this order: a JPEG or PNG with the file's own name
+(`Song.mp3` -> `Song.jpg` / `Song.png`), the picture inside the file, an image of the folder
+(`cover`, `folder`, `front`, `album` .jpg/.jpeg/.png, any case; since 0.5.4). **V** goes through them: cover art (left
 out when the file has none), **spectrum** (bars from 40 Hz to 16 kHz on a logarithmic scale,
 levels in dB, with peaks that fall back slowly), **oscilloscope** (the wave, held still at a
 rising zero crossing) and **VU meters** (level and peak of each channel, -48 to 0 dB; yellow
@@ -418,7 +420,7 @@ Test hooks, any build: `NZP_HEADLESS=1` (no screen or keyboard),
 screenshots), `NZP_AUDIO=pulse|alsa|none`, `NZP_CONFIG_DIR`, `NZP_DEBUG=1`,
 `NZP_STREAMS_DIR` (folder of tab Stream), `NZP_AUDIO_DUMP=file` (every sample written to
 the sound output, with silence wherever the output would have run dry: the gapless test
-checks its length). `tests/run-tests.sh` has 17 checks since 0.5.1 (`tests/media/`: a
+checks its length). `tests/run-tests.sh` has 18 checks since 0.5.4 (`tests/media/`: a
 small MOD, a two-song SID and a GSF made for the tests).
 
 ## Not in this version
