@@ -1,17 +1,17 @@
 Package: nz-snake
-Version: 0.2.2
+Version: 0.2.3
 Architecture: arm64
 Maintainer: NimbleZero <https://github.com/djkaos81/NimbleZero>
-Installed-Size: 17
+Installed-Size: 42
 Section: games
 Priority: optional
 NZ-Title: Snake
 NZ-Contents: 
-NZ-Digest: 1a5a26217f4d7408c2246209f70af42dc3d46945e23ee3c7308bbc2c08875946
+NZ-Digest: aa81926257a9159cb458b507e0bb9bb9360c3c60fe2691a02cecc1030639ec1a
 Description: Snake for the Cardputer Zero keyboard and screen
-Filename: nz-snake_0.2.2_arm64.deb
-Size: 8576
-SHA256: a386fe99c1c253ff27c87190c96dd1f85ccfc7cd1ce3c97a78d4fc493acef75f
+Filename: nz-snake_0.2.3_arm64.deb
+Size: 18900
+SHA256: 5f717a0eecc839e5c7d42121f9df9c308637afa2f5c90db5607133a26f9d8a30
 
 Package: nz-commander
 Version: 0.2.0
