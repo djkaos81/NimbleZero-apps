@@ -652,9 +652,11 @@ int main(int argc, char **argv)
 			if (!nav || sb_off <= 0) { sb_off = 0; scrolling = 0; }
 			if (nav || ev.key == KEY_ESC || ev.key == KEY_ENTER || ev.key == KEY_Q) continue;       /* these only end the scrolling */
 		}
-		/* a held key repeats only for moving (STYLE.md, Keys): the arrows, Home/End, PgUp/PgDn */
+		/* a held key repeats for moving (the arrows, Home/End, PgUp/PgDn) and for typing (letters,
+		 * Backspace, Delete; owner 2026-11-28); Enter, Tab, Esc and Ctrl/Alt keys act on presses only */
 		if (ev.value == 2 && ev.key != KEY_UP && ev.key != KEY_DOWN && ev.key != KEY_LEFT && ev.key != KEY_RIGHT &&
-		    ev.key != KEY_HOME && ev.key != KEY_END && ev.key != KEY_PAGEUP && ev.key != KEY_PAGEDOWN) continue;
+		    ev.key != KEY_HOME && ev.key != KEY_END && ev.key != KEY_PAGEUP && ev.key != KEY_PAGEDOWN &&
+		    ev.key != KEY_BACKSPACE && ev.key != KEY_DELETE && (nza_ctrl || nza_alt || !nz_key_char(ev.key, 0))) continue;
 		key_to_program(&ev);
 	}
 	nza_raw_keys(0);

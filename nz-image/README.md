@@ -4,13 +4,20 @@ Picture viewer for [NimbleZero](https://github.com/djkaos81/NimbleZero) on the M
 Cardputer Zero. Licence: GPL-2.0, like NimbleZero; the decoder `src/stb_image.h` (Sean
 Barrett and others, v2.34) is public domain.
 
-Version 0.1.0, 2026-11-21. **It has not run on a device yet** - see "What has been tested".
+Version 0.2.0, 2026-11-28, for the development images of the next NimbleZero version
+(package set `0.2`). **It has not run on a device yet** - see "What has been tested".
+NimbleZero v0.1.0 keeps version 0.1.0 (package set `0.1.0`).
+
+New in 0.2.0: the kit of the NimbleZero SDK and the system font (file names in any script,
+key symbols in the footers, Wi-Fi and Bluetooth in the title bar).
 
 ## Install
 
-    sudo dpkg -i nz-image_0.1.0_arm64.deb
+    sudo dpkg -i nz-image_0.2.0_arm64.deb
 
-It appears in the launcher as **Image Viewer**. NimbleCommander 0.2.0 opens pictures with
+On the development images: Store > NimbleZero apps > Image Viewer.
+
+It appears in the launcher as **Image Viewer**. NimbleCommander (0.2.0 and later) opens pictures with
 it once it is installed. Remove with `sudo dpkg -r nz-image`. The package needs nothing
 but the C library.
 
@@ -45,13 +52,16 @@ PPM / PGM. Not shown: WebP, HEIC, TIFF, SVG.
 
 ## What has been tested, and what has not
 
-Tested (2026-11-21), without a device:
+Tested (2026-11-28, version 0.2.0), without a device:
 
 - `tests/run-tests.sh`, 15 checks that look at the colours of screen pixels: each kind of
   file, centring, the whole screen, Exif turning, T, small pictures, 800 %, see-through
   PNG, a damaged file, the chooser, the saved setting. They pass for the desktop build
-  under AddressSanitizer and UndefinedBehaviorSanitizer, and for **the packaged arm64
-  program** under user-mode emulation (qemu-aarch64).
+  under AddressSanitizer and UndefinedBehaviorSanitizer, and for **the arm64 program built
+  with the Bootlin toolchain** under user-mode emulation (qemu-aarch64, glibc 2.41).
+- The screens, with a Japanese file name, were looked at as screenshots of the desktop
+  simulator with the system font (2026-11-28); the damaged-file test of 0.1.0 (48 files) was
+  not repeated: the decoding code is unchanged.
 - 48 deliberately damaged JPEG, PNG, GIF and BMP files opened one after another, with
   zooming and turning: no error under the sanitizers.
 - A 4000x3000 JPEG: looked at as screenshots at several sizes.
@@ -63,10 +73,15 @@ number is needed before deciding whether a faster decoder is worth it.
 
 ## Building
 
-    make sim && ./nz-image-sim FILE     # desktop window, needs libsdl2-dev
+    make sim && NZUI_FONT=.../nz-8.nzf ./nz-image-sim FILE   # desktop window, needs libsdl2-dev
     make check                          # needs python3 with Pillow
-    make CROSS_COMPILE=aarch64-linux-gnu-
+    make                                # Bootlin toolchain's bin/ in PATH, or CROSS_COMPILE=...
     make deb
+
+Built with the Bootlin toolchain aarch64--glibc--bleeding-edge-2025.08-1 (gcc 15.1,
+glibc 2.41), as package set 0.2; `nzui/` is the NimbleZero SDK's kit (commit 497e289),
+unchanged. The simulator draws the system font with `NZUI_FONT=.../nz-8.nzf` (built by the
+SDK's `fonts/build-system-font.sh`); without it only ASCII.
 
 Test hooks, any build: `NZI_HEADLESS=1`, `NZI_KEYS="enter,enter,shot:/tmp/a.ppm"`,
 `NZI_CONFIG_DIR` (see `nzui/nzui_app.h`).

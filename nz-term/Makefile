@@ -31,8 +31,8 @@ sim: $(SRC) $(HDR)
 
 deb: $(NAME)
 	NZ_MAINTAINER="NimbleZero <https://github.com/djkaos81/NimbleZero>" sh ./nz-mkdeb --name $(NAME) --version $(VERSION) --exec $(NAME) \
-		--title "NimbleTerm" --comment "Terminal: scrollback, three text sizes" --section utils \
-		--description "Terminal with scrollback, three text sizes and paste"
+		--title "NimbleTerm" --comment "Terminal: scrollback, Unicode text" --section utils \
+		--description "Terminal with scrollback, Unicode text and paste"
 
 check: sim
 	ASAN_OPTIONS=detect_leaks=0 tests/run-tests.sh $$PWD/$(NAME)-sim

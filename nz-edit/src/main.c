@@ -697,9 +697,11 @@ static int edit_loop(void)
 			continue;
 		}
 		if (nza_ctrl || nza_alt) continue;
-		/* a held key repeats only for moving (STYLE.md, Keys) */
+		/* a held key repeats for moving, and for typing (letters, Backspace, Delete; owner 2026-11-28);
+		 * Enter, Tab and Esc act on presses only */
 		if (ev.value != 1 && ev.key != KEY_UP && ev.key != KEY_DOWN && ev.key != KEY_PAGEUP && ev.key != KEY_PAGEDOWN &&
-		    ev.key != KEY_LEFT && ev.key != KEY_RIGHT && ev.key != KEY_HOME && ev.key != KEY_END) continue;
+		    ev.key != KEY_LEFT && ev.key != KEY_RIGHT && ev.key != KEY_HOME && ev.key != KEY_END &&
+		    ev.key != KEY_BACKSPACE && ev.key != KEY_DELETE && !nza_char(&ev)) continue;
 		switch (ev.key) {
 		case KEY_UP: move_rows(-1); continue;
 		case KEY_DOWN: move_rows(1); continue;
