@@ -110,9 +110,10 @@ Tested (2026-11-28, version 0.3.0), without a device:
 **Not tested anywhere:** the program on a Cardputer Zero (screen, keyboard, the Sym layer
 in the text fields); **handing the screen to another app and getting it back** (Text
 Editor, Image Viewer, NimbleTerm, Media Player, nano, `sudo dpkg -i`) - that code only runs
-on the device, and it is what 0.2.0 is about; large copies on the SD card (speed, time); the screen-off timer; key repeat. File names that
-are not ASCII are shown, copied and moved, but can't be typed; renaming such a file shows
-`?` in the text field (the kit's text input is ASCII only; a change is proposed for the SDK).
+on the device; large copies on the SD card (speed, time); the screen-off timer; key
+repeat. File names that are not ASCII are shown, copied and moved, but can't be typed;
+renaming such a file shows `?` in the text field (the kit's text input is ASCII only; a
+change is proposed for the SDK).
 
 ## Building
 

@@ -59,12 +59,11 @@ Tested (2026-11-28, version 0.2.0), without a device:
   PNG, a damaged file, the chooser, the saved setting. They pass for the desktop build
   under AddressSanitizer and UndefinedBehaviorSanitizer, and for **the arm64 program built
   with the Bootlin toolchain** under user-mode emulation (qemu-aarch64, glibc 2.41).
-- The screens, with a Japanese file name, were looked at as screenshots of the desktop
-  simulator with the system font (2026-11-28); the damaged-file test of 0.1.0 (48 files) was
-  not repeated: the decoding code is unchanged.
-- 48 deliberately damaged JPEG, PNG, GIF and BMP files opened one after another, with
-  zooming and turning: no error under the sanitizers.
-- A 4000x3000 JPEG: looked at as screenshots at several sizes.
+- The screens, with a Japanese file name and a 4000x3000 JPEG at several sizes, were looked
+  at as screenshots of the desktop simulator with the system font.
+- Version 0.1.0 (2026-11-21) opened 48 deliberately damaged JPEG, PNG, GIF and BMP files
+  with no error under the sanitizers; not repeated for 0.2.0, whose decoding code is
+  unchanged.
 
 **Not tested anywhere:** the program on a Cardputer Zero. In particular how long a large
 photo takes: the decoder is plain C without the processor's vector instructions, so a

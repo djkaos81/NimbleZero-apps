@@ -101,7 +101,8 @@ Tested (2026-11-28, version 0.2.0), without a device:
 **Not tested anywhere:** the program on a Cardputer Zero. In particular: whether Ctrl+S,
 Ctrl+Q, Ctrl+C and Ctrl+Z reach the editor (it switches the console to raw keys for that;
 this code only runs on the device), the Fn and Sym layers while typing, Caps Lock, key
-repeat (the simulator's scripted keys are single presses), speed with large files, being started from NimbleCommander and handing the screen back.
+repeat (the simulator's scripted keys are single presses), speed with large files, being
+started from NimbleCommander and handing the screen back.
 
 ## Building
 
