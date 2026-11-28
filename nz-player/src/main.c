@@ -339,7 +339,8 @@ static int play(const char *url, const char *title, const char *ua, const char *
 	char song_url[1100]; int song = 0;      /* computed music with several songs: the one playing (1..) */
 #define OPEN_SONG(k) do { const char *h_ = strstr(url, "#nzsong="); \
 		snprintf(song_url, sizeof(song_url), "%.*s#nzsong=%d", h_ ? (int)(h_ - url) : (int)strlen(url), url, (k)); \
-		song = (k); pl_close(); pl_open(song_url, NULL, NULL, 0); osd_until = now_s() + 4; opened_at = 0; next_set = 0; } while (0)
+		song = (k); pl_close(); pl_open(song_url, NULL, NULL, 0); osd_until = now_s() + 4; opened_at = 0; next_set = 0; \
+		have_cover = -1; } while (0)   /* titles and cover art of the new song */
 	static uint16_t vframe[SCR_W * SCR_H];
 	struct nzui_event ev; struct pl_info in; enum pl_state st;
 	static uint16_t cover[COVER * COVER]; static struct pl_meta meta; int have_cover = -1; double meta_at = 0;

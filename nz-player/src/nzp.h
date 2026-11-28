@@ -7,7 +7,7 @@
 #include "synth.h"
 #include "nzui_kit.h"   /* nzui.h and the shared look of NimbleZero apps (SDK) */
 
-#define NZP_VERSION "0.5.2"
+#define NZP_VERSION "0.5.3"
 #define SCR_W 320
 #define SCR_H 170
 
