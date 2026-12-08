@@ -25,7 +25,8 @@
  * nzk_poll_fn; everything in here goes through them.
  *
  * Environment (tests, screenshots): NZK_BATTERY="85" or "85+" (level, + charging),
- * NZK_CLOCK="12:34", NZK_WIFI="off", "on" or "0".."3" (signal), NZK_BT="off", "on" or "conn".
+ * NZK_CLOCK="12:34", NZK_WIFI="off", "on" or "0".."3" (signal), NZK_BT="off", "on", "conn" or
+ * "audio" (an audio device connected).
  */
 #ifndef NZUI_KIT_H
 #define NZUI_KIT_H
@@ -45,6 +46,8 @@
 #define NZK_LINK     NZUI_RGB(120, 190, 255)    /* folders, values of settings, headings */
 #define NZK_RED      NZUI_RGB(230, 60, 60)      /* errors, battery <= 15 % */
 #define NZK_GREEN    NZUI_RGB(90, 220, 110)     /* success, battery > 35 % */
+#define NZK_ORANGE   NZUI_RGB(255, 150, 40)     /* title bar: a Bluetooth audio device is connected */
+#define NZK_BAR_DIM  NZUI_RGB(110, 135, 200)    /* title bar: Wi-Fi or Bluetooth on, not connected; weak arcs */
 
 /* ---- measures, in pixels.  They follow the text cell of the system font (nzui_cw x
  * nzui_ch, valid after nzui_init); the numbers in the comments are for today's 8x8 cell
@@ -136,6 +139,7 @@ int nzk_ask(const char *title, const char *l1, const char *l2, const char *hints
 /* Pick one of a short list (compact rows): 1 chosen (*sel), 0 back. */
 int nzk_pick(const char *title, const char *const *items, int n, int *sel);
 int nzk_input(const char *title, const char *prompt, char *buf, size_t size);              /* 1 Enter, 0 Esc */
+int nzk_secret(const char *title, const char *prompt, char *buf, size_t size);             /* the same, typed text shown as * */
 int nzk_help(const char *title, const char *right, const char *const *lines, int n);       /* 0 */
 struct nzk_option {
 	const char *name, *help;
@@ -307,8 +311,10 @@ static int nzk__battery(int *chg)
 }
 /* battery and clock at the right of the title bar; returns the x where they begin */
 /* Wi-Fi: -1 off (nothing shown), 0 on but not connected, 1 connected; *lvl 0-3 signal.
- * Bluetooth: -1 off or no adapter, 0 on, 1 connected.  Read at most every 2 s.
- * NZK_WIFI="off", "on" or "0".."3" and NZK_BT="off", "on" or "conn" replace them (tests). */
+ * Bluetooth: -1 off or no adapter, 0 on, 1 connected, 2 an audio device connected (the
+ * system's sound service keeps /run/nz/bt-audio while one is an output).  Read at most
+ * every 2 s.  NZK_WIFI="off", "on" or "0".."3" and NZK_BT="off", "on", "conn" or "audio"
+ * replace them (tests). */
 static int nzk__wifi(int *lvl)
 {
 	static double next; static int st = -1, lv; const char *e = getenv("NZK_WIFI"); double now = nzk__now();
@@ -352,7 +358,7 @@ static int nzk__wifi(int *lvl)
 static int nzk__bt(void)
 {
 	static double next; static int st = -1; const char *e = getenv("NZK_BT"); double now = nzk__now();
-	if (e) return !strcmp(e, "off") ? -1 : !strcmp(e, "conn") ? 1 : 0;
+	if (e) return !strcmp(e, "off") ? -1 : !strcmp(e, "conn") ? 1 : !strcmp(e, "audio") ? 2 : 0;
 	if (now >= next) {
 		DIR *d; struct dirent *de; char p[300], t[32];
 		next = now + 2; st = -1;
@@ -376,16 +382,38 @@ static int nzk__bt(void)
 			}
 			closedir(d);
 		}
-		if (st == 2) st = 1;
+		if (st == 2) { struct stat sb; st = stat("/run/nz/bt-audio", &sb) ? 1 : 2; }
 	}
 	return st;
+}
+/* Wi-Fi and Bluetooth icons: pixel art 9 rows high, scaled by whole steps with the font's
+ * cell (8 pixels: 1).  Wi-Fi: '0' the dot, '1'-'3' the arcs (white up to the signal level,
+ * dim above it).  Bluetooth: the rune. */
+static const char *const nzk__wifi_px[9] = {
+	"....33333....", "..33.....33..", ".3..22222..3.", "3..2.....2..3", "..2..111..2..",
+	"....1...1....", "......0......", ".....000.....", "......0......" };
+static const char *const nzk__bt_px[9] = {
+	"..##..", "..#.#.", "#.#..#", ".##.#.", "..##..", ".##.#.", "#.#..#", "..#.#.", "..##.." };
+static int nzk__icon_scale(void) { return nzui_ch >= 16 ? nzui_ch / 8 : 1; }
+/* draws an icon whose right edge is at x; returns its left edge */
+static int nzk__icon(int x, const char *const *px, int lit, uint16_t on, uint16_t off)
+{
+	int s = nzk__icon_scale(), w = (int)strlen(px[0]), y0 = (NZK_TITLE_H - 9 * s) / 2;
+	x -= w * s;
+	for (int j = 0; j < 9; j++)
+		for (int i = 0; i < w; i++) {
+			char c = px[j][i];
+			if (c == '.') continue;
+			nzui_rect(x + i * s, y0 + j * s, s, s, c == '#' || c - '0' <= lit ? on : off);
+		}
+	return x;
 }
 /* Right end of the title bar: Bluetooth, Wi-Fi, battery, clock (one cell between the
  * battery's level and the clock).  Returns the x where it starts. */
 static int nzk__status(void)
 {
 	time_t t = time(NULL); struct tm *tm = localtime(&t); int chg, b = nzk__battery(&chg), lvl, w, bt;
-	int cx = nzui_w - nzui_cw * 5 - 4, x, ty = NZK_BAR_TY, by = (NZK_TITLE_H - 8) / 2, have_font = nzui_font_init() == 0;
+	int cx = nzui_w - nzui_cw * 5 - 4, x, ty = NZK_BAR_TY, by = (NZK_TITLE_H - 8) / 2;
 	const char *clk = getenv("NZK_CLOCK");
 	if (clk) nzui_text(cx, ty, NZK_TEXT, "%.5s", clk);
 	else nzui_text(cx, ty, NZK_TEXT, "%02d:%02d", tm ? tm->tm_hour : 0, tm ? tm->tm_min : 0);
@@ -411,19 +439,10 @@ static int nzk__status(void)
 		}
 		x -= 4;
 	}
-	if (!have_font) return x;                       /* the icons are glyphs of the system font */
-	if ((w = nzk__wifi(&lvl)) >= 0) {
-		static const char *const lv[4] = { "", "", "", "" };
-		x -= nzui_cw;
-		if (w == 0) nzui_textn(x, ty, NZK_MUTED, 1, "");
-		else { nzui_textn(x, ty, NZK_MUTED, 1, ""); nzui_textn(x, ty, NZK_TEXT, 1, lv[lvl & 3]); }
-		x -= 4;
-	}
-	if ((bt = nzk__bt()) >= 0) {
-		x -= nzui_cw;
-		nzui_textn(x, ty, bt ? NZK_TEXT : NZK_MUTED, 1, bt ? "" : "");
-		x -= 4;
-	}
+	if ((w = nzk__wifi(&lvl)) >= 0)                 /* on: dim fan; connected: white up to the signal */
+		x = nzk__icon(x, nzk__wifi_px, w ? (lvl & 3) : -1, NZK_TEXT, NZK_BAR_DIM) - 4;
+	if ((bt = nzk__bt()) >= 0)                      /* on: dim; connected: white; audio: orange */
+		x = nzk__icon(x, nzk__bt_px, 9, bt == 2 ? NZK_ORANGE : bt ? NZK_TEXT : NZK_BAR_DIM, 0) - 4;
 	return x;
 }
 void nzk_title(const char *title, const char *right)
@@ -664,6 +683,11 @@ void nzk_progress(const char *title, const char *l1, const char *l2, int permill
 	nzk_footer(hints ? hints : "");
 	nzk_end();
 }
+static int nzk__hide;
+int nzk_secret(const char *title, const char *prompt, char *buf, size_t size)
+{
+	int r; nzk__hide = 1; r = nzk_input(title, prompt, buf, size); nzk__hide = 0; return r;
+}
 int nzk_input(const char *title, const char *prompt, char *buf, size_t size)
 {
 	struct nzui_event ev; int r, len = (int)strlen(buf), cur = len, ch; const int vis = NZK_COLS - 4;
@@ -674,7 +698,7 @@ int nzk_input(const char *title, const char *prompt, char *buf, size_t size)
 		nzui_rect(bx - 4, by - 4, vis * cw + 8, nzui_ch + 8, NZK_MUTED); nzui_rect(bx - 3, by - 3, vis * cw + 6, nzui_ch + 6, NZK_BG);
 		for (int i = 0; i < vis && off + i < len; i++) {        /* typed text is ASCII: one cell per byte */
 			unsigned char c = (unsigned char)buf[off + i];
-			nzui_text(bx + i * cw, by, NZK_TEXT, "%c", c >= 32 && c < 127 ? c : '?');
+			nzui_text(bx + i * cw, by, NZK_TEXT, "%c", nzk__hide ? '*' : c >= 32 && c < 127 ? c : '?');
 		}
 		nzui_rect(bx + (cur - off) * cw, by + nzui_ch, cw, 2, NZK_HI);  /* cursor: a bar under the cell */
 		nzk_footer("\u21B5:OK  \u238B:cancel");

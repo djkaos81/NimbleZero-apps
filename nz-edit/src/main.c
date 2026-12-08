@@ -28,7 +28,7 @@
 #include <linux/input-event-codes.h>
 #include "nzui_app.h"
 
-#define VERSION   "0.2.0"
+#define VERSION   "0.2.1"
 #define FILE_MAX  (8 << 20)             /* larger files: the first 8M, read only */
 #define UNDO_MAX  4000
 #define HEXW      8

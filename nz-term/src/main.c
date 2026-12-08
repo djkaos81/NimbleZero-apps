@@ -37,7 +37,7 @@
 #include <linux/input-event-codes.h>
 #include "nzui_app.h"
 
-#define VERSION "0.2.0"
+#define VERSION "0.2.1"
 #define MAXC 80                         /* at least as many as the system font gives (40 x 21 today) */
 #define MAXR 40
 #define SB   1500                       /* lines kept after they scroll away */

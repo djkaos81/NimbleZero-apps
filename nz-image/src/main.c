@@ -45,7 +45,7 @@
 #include "stb_image.h"
 #pragma GCC diagnostic pop
 
-#define VERSION    "0.2.0"
+#define VERSION    "0.2.1"
 /* the two lines of a message in the picture's place (as the kit's messages) */
 #define MSG_Y1     (NZK_TITLE_H + 4 * NZK_ROW_H - 2)
 #define MSG_Y2     (MSG_Y1 + nzui_ch + 6)

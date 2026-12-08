@@ -6,7 +6,7 @@
 #include <sys/types.h>
 #include "nzui_kit.h"
 
-#define NZC_VERSION "0.3.0"
+#define NZC_VERSION "0.3.1"
 
 /* ---- main.c ---- */
 void fmt_size(char *o, size_t n, long long s);
